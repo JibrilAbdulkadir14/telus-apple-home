@@ -1,0 +1,26 @@
+# Runtime data belongs outside this repository.
+node_modules/
+.env
+.env.*
+config/
+.storage/
+.cloud/
+qolsys_panel/
+users.conf
+secrets.yaml
+known_devices.yaml
+backups/
+*.vdi
+*.vmdk
+*.vhdx
+*.zip
+*.tar
+*.tar.gz
+*.key
+*.cer
+*.crt
+*.p12
+*.log
+*.db
+*.db-shm
+*.db-wal

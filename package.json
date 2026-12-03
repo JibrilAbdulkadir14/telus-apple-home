@@ -1,0 +1,14 @@
+{
+  "name": "telus-apple-home",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prepare Home Assistant on a Windows PC for Qolsys and Apple Home.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "setup": "node setup-home-assistant.mjs",
+    "test": "node --test"
+  }
+}
