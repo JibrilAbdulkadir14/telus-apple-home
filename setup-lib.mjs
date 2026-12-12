@@ -53,10 +53,41 @@ export function parseAdapters(output) {
 }
 
 export function selectAdapter(adapters, answer) {
-  if (!/^\d+$/.test(answer.trim())) throw new Error('Enter the number of your home network adapter.');
-  const index = Number(answer.trim()) - 1;
-  if (!Number.isSafeInteger(index) || !adapters[index]) throw new Error('That adapter number is not in the list.');
-  return adapters[index].name;
+  const trimmed = answer.trim();
+  if (!trimmed) throw new Error('Enter the number of your home network adapter.');
+  if (/^\d+$/.test(trimmed)) {
+    const index = Number(trimmed) - 1;
+    if (!Number.isSafeInteger(index) || !adapters[index]) throw new Error('That adapter number is not in the list.');
+    return adapters[index].name;
+  }
+  const byName = adapters.find(adapter => adapter.name.toLowerCase() === trimmed.toLowerCase());
+  if (byName) return byName.name;
+  throw new Error('Enter the number or exact name of an active home network adapter.');
+}
+
+export function parseCliArgs(argv) {
+  let adapter = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--adapter') {
+      const value = argv[++i];
+      if (!value || value.startsWith('--')) throw new Error('Pass an adapter number or name after --adapter.');
+      adapter = value;
+    } else if (arg.startsWith('--adapter=')) {
+      const value = arg.slice('--adapter='.length);
+      if (!value) throw new Error('Pass an adapter number or name after --adapter=.');
+      adapter = value;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+  return { adapter };
+}
+
+export function chooseMemory(totalBytes, freeBytes = totalBytes) {
+  if (totalBytes < 8 * 1024 ** 3) return 2048;
+  // Avoid failing VM startup when host RAM is currently heavily in use.
+  return freeBytes >= 5 * 1024 ** 3 ? 4096 : 2048;
 }
 
 export function assertVmAbsent(runVBox, name = VM_NAME) {
@@ -70,9 +101,11 @@ export function createVm(runVBox, { adapter, disk, baseFolder, memory }) {
   assertVmAbsent(runVBox);
   runVBox(['createvm', '--name', VM_NAME, '--ostype', 'Linux_64', '--basefolder', baseFolder, '--register']);
   runVBox(['modifyvm', VM_NAME, '--memory', String(memory), '--cpus', '2',
-    '--firmware', 'efi', '--ioapic', 'on', '--boot1', 'disk', '--boot2', 'none',
-    '--boot3', 'none', '--boot4', 'none', '--nic1', 'bridged',
-    '--bridge-adapter1', adapter, '--cable-connected1', 'on']);
+    '--firmware', 'efi', '--ioapic', 'on', '--rtc-use-utc', 'on',
+    '--graphicscontroller', 'vmsvga', '--vram', '16', '--audio-enabled', 'off',
+    '--boot1', 'disk', '--boot2', 'none', '--boot3', 'none', '--boot4', 'none',
+    '--nic1', 'bridged', '--bridge-adapter1', adapter,
+    '--nic-promisc1', 'allow-all', '--cable-connected1', 'on']);
   runVBox(['storagectl', VM_NAME, '--name', 'SATA', '--add', 'sata', '--controller', 'IntelAhci']);
   runVBox(['storageattach', VM_NAME, '--storagectl', 'SATA', '--port', '0', '--device', '0',
     '--type', 'hdd', '--medium', disk]);

@@ -2,11 +2,11 @@
 
 Use Home Assistant on a Windows PC to bring supported Qolsys sensors and devices into Apple Home. The first milestone is local access from an iPhone on the same home network. Continuous operation, remote access and household sharing are later milestones.
 
-**Status:** Windows setup code and pairing instructions are prepared. Home Assistant still needs to be installed on the home PC, and neither the Qolsys panel nor Apple Home has been paired or tested in the home.
+**Status:** Windows VM setup, Home Assistant OS 18.4 (`2026.12.2`) boot over bridged Wi-Fi, local onboarding, and `EHylands/ha-qolsys-panel` installation from Marketplace are verified on Windows 11 with VirtualBox 7.2. Home Assistant has generated its local PKI client key and is ready to pair; physical touchscreen pairing on the Qolsys panel (`IQ Remote Devices > Pair`) and Apple HomeKit Bridge setup are the remaining steps.
 
 ## Start on Windows
 
-Use a personal Intel/AMD 64-bit Windows PC, on the home network, with virtualization enabled. Allow space for a growing VM disk; 32 GB free is a sensible starting point. Home Assistant receives 2 CPUs and 2 GB RAM, or 4 GB on a PC with at least 8 GB RAM.
+Use a personal Intel/AMD 64-bit Windows PC, on the home network, with virtualization enabled. Allow space for a growing VM disk; 32 GB free is a sensible starting point. Home Assistant receives 2 CPUs and 2 GB RAM, or 4 GB on a PC with at least 8 GB RAM and sufficient free memory.
 
 1. Install [Oracle VirtualBox for Windows](https://www.virtualbox.org/wiki/Downloads). The base package is sufficient; the Extension Pack is not needed for this project. If using Windows Package Manager, run this from an administrator Command Prompt:
 
@@ -29,9 +29,9 @@ Use a personal Intel/AMD 64-bit Windows PC, on the home network, with virtualiza
 
    No `npm install` is needed: the setup uses Node.js built-in modules only.
 
-4. Enter the number of the physical Wi-Fi or Ethernet adapter connected to your Qolsys panel's network. The script finds the newest stable x86-64 VM image, verifies GitHub's SHA-256 digest, extracts it and starts a new `HomeAssistant-TELUS` VM with UEFI and bridged networking. It skips releases that contain updates only for other hardware.
+4. Enter the number (or exact name) of the physical Wi-Fi or Ethernet adapter connected to your Qolsys panel's network, or pass `npm run setup -- --adapter 1` (or `--adapter "<Adapter Name>"`) for non-interactive runs. The script loads Windows system root CAs alongside Node's defaults (supporting networks with endpoint TLS inspection), finds the newest stable x86-64 VM image, verifies GitHub's SHA-256 digest, extracts the VDI disk, sizes RAM automatically based on available host memory (4 GB when at least 5 GB is free on an 8 GB+ PC, otherwise 2 GB so VirtualBox can lock memory reliably), and starts `HomeAssistant-TELUS` with UEFI, `vmsvga` graphics, UTC clock, and bridged networking (`--nic-promisc1 allow-all` for mDNS discovery). It skips releases that contain updates only for other hardware.
 
-5. Wait for initial preparation, then open [Home Assistant](http://homeassistant.local:8123). If the name does not resolve, use `http://<VM IPv4 address>:8123`, with the address shown in the VirtualBox console. Create your local account and select the appropriate home time zone.
+5. Wait a few minutes for initial preparation, then open [Home Assistant](http://homeassistant.local) (Home Assistant OS 18.4 / Core 2026.12+ serves the web UI directly on port `80`; older releases use `http://homeassistant.local:8123`). You can check supervisor readiness at `http://homeassistant.local:4357` (`Supervisor: Connected`, `Health: Healthy`). If `.local` mDNS does not resolve, use `http://<VM IPv4 address>` from the VirtualBox console. Create your local account and select the appropriate home time zone.
 
 6. Follow [Pair Qolsys and Apple Home](pair-qolsys.md).
 
@@ -52,13 +52,15 @@ Only setup code belongs in this repository. Keep panel codes, pairing certificat
 - **Virtualization error:** check Task Manager > Performance > CPU > Virtualization. If disabled, enable Intel VT-x or AMD-V in the PC firmware using the PC manufacturer's instructions.
 - **VM already exists:** open VirtualBox and inspect or start `HomeAssistant-TELUS`. Do not rerun setup to recreate it.
 - **VM setup failed part way through:** inspect that VM in VirtualBox. Keep its disk; the script does not delete anything automatically. Share the error text before changing or removing it.
-- **Home Assistant cannot be reached:** check the VM console for its IPv4 address, and that the selected adapter is the physical home network. A guest Wi-Fi network or client isolation may prevent device discovery.
+- **TLS / certificate error (`UNABLE_TO_GET_ISSUER_CERT_LOCALLY`):** setup automatically loads Windows OS root CAs via `node:tls` when supported (Node.js 22.15+ / 24+). On older Node 20 builds behind corporate/endpoint TLS inspection, run `node --use-system-ca setup-home-assistant.mjs` or upgrade Node.js.
+- **Home Assistant cannot be reached:** on Home Assistant OS 18.4+ (`2026.12+`), open `http://homeassistant.local` or `http://<VM IPv4>` without `:8123` (and check Observer health at `http://<VM IPv4>:4357`). Verify in the VM console that an IPv4 address was assigned and that the selected adapter is the physical home network, not a guest Wi-Fi network with client isolation.
+- **Qolsys Panel missing from Add Integration:** after installing **Qolsys Panel** from **Settings > Marketplace**, do a full Home Assistant restart (**Settings > System > Restart** in the top-right) so Core loads `custom_components/qolsys_panel`.
 - **Checksum error:** do not use the archive. Remove only the downloaded ZIP named in the setup output, then retry the official download.
 - **Later starts:** open VirtualBox and click Start on `HomeAssistant-TELUS`. To shut down, use Home Assistant's system shutdown before closing the VM.
 
 ## Validation
 
-Run `npm test`. Tests cover release selection, archive integrity, adapter input, existing VM protection and stopping before boot after a configuration failure. These checks do not replace a Windows VM boot or live panel-pairing test.
+Run `npm test`. Unit tests cover release selection, archive SHA-256 integrity, adapter number/name selection, `--adapter` CLI argument parsing, dynamic host RAM sizing, existing VM protection, and stopping before boot after a configuration failure. These checks do not replace a Windows VM boot or live panel-pairing test.
 
 ## Primary references
 

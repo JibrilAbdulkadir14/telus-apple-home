@@ -7,7 +7,10 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { assertVmAbsent, createVm, findImage, parseAdapters, selectAdapter, verifyFile, VM_NAME } from './setup-lib.mjs';
+import tls from 'node:tls';
+import {
+  assertVmAbsent, chooseMemory, createVm, findImage, parseAdapters, parseCliArgs, selectAdapter, verifyFile, VM_NAME
+} from './setup-lib.mjs';
 
 const API_HEADERS = {
   Accept: 'application/vnd.github+json',
@@ -57,6 +60,9 @@ async function downloadImage(asset, destination) {
 }
 
 async function main() {
+  if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertificates === 'function') {
+    tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...tls.getCACertificates('system')]);
+  }
   if (process.platform !== 'win32' || process.arch !== 'x64' || /arm|aarch/i.test(os.machine())) {
     throw new Error('This setup targets Intel/AMD 64-bit Windows PCs. See the official guide for other platforms.');
   }
@@ -65,6 +71,7 @@ async function main() {
     throw new Error('This setup needs at least 4 GB of host RAM and two logical processors.');
   }
 
+  const cli = parseCliArgs(process.argv.slice(2));
   const vbox = findVBox();
   const runVBox = args => execFileSync(vbox, args, {
     encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
@@ -76,18 +83,25 @@ async function main() {
   assertVmAbsent(runVBox);
   const adapters = parseAdapters(runVBox(['list', 'bridgedifs']));
   if (!adapters.length) throw new Error('No active network adapters were found. Connect to your home Wi-Fi or Ethernet first.');
-  if (!process.stdin.isTTY) throw new Error('Run setup from an interactive Command Prompt so you can select your adapter.');
 
   console.log(`VirtualBox ${version}`);
-  console.log('Choose the physical Wi-Fi or Ethernet adapter connected to the same home network as Qolsys.');
-  console.log('Skip VPN, virtual, guest-network and disconnected adapters.');
-  adapters.forEach((adapter, i) => console.log(`  ${i + 1}. ${adapter.name}`));
-  const prompt = createInterface({ input: process.stdin, output: process.stdout });
   let adapter;
-  try {
-    adapter = selectAdapter(adapters, await prompt.question('Adapter number (Ctrl+C to cancel): '));
-  } finally {
-    prompt.close();
+  if (cli.adapter !== null) {
+    adapter = selectAdapter(adapters, cli.adapter);
+    console.log(`Selected adapter: ${adapter}`);
+  } else {
+    if (!process.stdin.isTTY) {
+      throw new Error('Run setup from an interactive Command Prompt, or pass --adapter <number|name>.');
+    }
+    console.log('Choose the physical Wi-Fi or Ethernet adapter connected to the same home network as Qolsys.');
+    console.log('Skip VPN, virtual, guest-network and disconnected adapters.');
+    adapters.forEach((item, i) => console.log(`  ${i + 1}. ${item.name}`));
+    const prompt = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      adapter = selectAdapter(adapters, await prompt.question('Adapter number (Ctrl+C to cancel): '));
+    } finally {
+      prompt.close();
+    }
   }
 
   // Keep the VM and its eventual credentials outside the Git checkout.
@@ -111,7 +125,10 @@ async function main() {
   });
   const disks = (await readdir(diskDirectory)).filter(name => name.toLowerCase().endsWith('.vdi'));
   if (disks.length !== 1) throw new Error('The archive did not contain exactly one VDI disk. Stopping.');
-  const memory = os.totalmem() >= 8 * 1024 ** 3 ? 4096 : 2048;
+  const memory = chooseMemory(os.totalmem(), os.freemem());
+  if (os.totalmem() >= 8 * 1024 ** 3 && memory === 2048) {
+    console.log('Host free RAM is currently tight; starting with 2048 MB RAM so VirtualBox can allocate memory reliably.');
+  }
   console.log(`Creating ${VM_NAME} with ${memory} MB RAM, 2 CPUs and bridged networking...`);
   try {
     createVm(runVBox, { adapter, disk: path.join(diskDirectory, disks[0]), baseFolder: machines, memory });
@@ -121,15 +138,16 @@ async function main() {
     throw error;
   }
   console.log('\nHome Assistant OS has been started. Initial preparation can take several minutes.');
-  console.log('Then open: http://homeassistant.local:8123');
-  console.log('If that name fails, use http://<the IPv4 address shown in the VM console>:8123');
+  console.log('Then open: http://homeassistant.local (or http://homeassistant.local:8123 on older releases)');
+  console.log('If that name fails, use http://<the IPv4 address shown in the VM console>');
   console.log('Create your local account, then follow pair-qolsys.md in this repository.');
   console.log(`VM files are stored outside this repository: ${base}`);
   console.log('Qolsys and Apple Home have NOT been paired by this script.');
 }
 
 main().catch(error => {
-  console.error(`\nSetup stopped: ${error.message}`);
+  const detail = error.cause?.message ? ` (${error.cause.message})` : '';
+  console.error(`\nSetup stopped: ${error.message}${detail}`);
   if (error.stderr) console.error(String(error.stderr).trim());
   process.exitCode = 1;
 });

@@ -4,7 +4,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createVm, findImage, parseAdapters, selectAdapter, validateAsset, verifyFile, VM_NAME } from './setup-lib.mjs';
+import {
+  chooseMemory, createVm, findImage, parseAdapters, parseCliArgs, selectAdapter, validateAsset, verifyFile, VM_NAME
+} from './setup-lib.mjs';
 
 const asset = {
   name: 'haos_ova-18.4.vdi.zip',
@@ -60,9 +62,25 @@ test('network selection keeps adapter names intact and rejects invalid choices',
   const adapters = parseAdapters('Name: Intel(R) Wi-Fi 6\r\nStatus: Up\r\n\r\nName: Disconnected Ethernet\r\nStatus: Down\r\n');
   assert.equal(adapters.length, 1);
   assert.equal(selectAdapter(adapters, '1'), 'Intel(R) Wi-Fi 6');
-  for (const answer of ['0', '2', '-1', '', '1; command', '1.5']) {
+  assert.equal(selectAdapter(adapters, 'intel(r) wi-fi 6'), 'Intel(R) Wi-Fi 6');
+  for (const answer of ['0', '2', '-1', '', '1; command', '1.5', 'Unknown Adapter']) {
     assert.throws(() => selectAdapter(adapters, answer));
   }
+});
+
+test('CLI arguments support --adapter and reject unknown flags', () => {
+  assert.deepEqual(parseCliArgs([]), { adapter: null });
+  assert.deepEqual(parseCliArgs(['--adapter', '1']), { adapter: '1' });
+  assert.deepEqual(parseCliArgs(['--adapter=Intel(R) Wi-Fi 6']), { adapter: 'Intel(R) Wi-Fi 6' });
+  assert.throws(() => parseCliArgs(['--adapter']), /--adapter/);
+  assert.throws(() => parseCliArgs(['--unknown']), /Unknown option/);
+});
+
+test('memory sizing drops to 2048 MB when host free RAM is tight', () => {
+  const gib = 1024 ** 3;
+  assert.equal(chooseMemory(16 * gib, 8 * gib), 4096);
+  assert.equal(chooseMemory(16 * gib, 2 * gib), 2048);
+  assert.equal(chooseMemory(6 * gib, 5 * gib), 2048);
 });
 
 test('an existing Home Assistant VM prevents every mutation', () => {

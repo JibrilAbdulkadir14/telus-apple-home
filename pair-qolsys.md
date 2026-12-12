@@ -4,7 +4,7 @@ First finish the Windows setup and open Home Assistant from a device on the same
 
 ## 1. Add the Qolsys integration
 
-On Home Assistant 2026.11 or newer, go to **Settings > Marketplace**, find **Qolsys Panel** by EHylands, install it and restart Home Assistant if prompted. The Marketplace replaces the separate HACS installation. If missing from search, follow the Marketplace instructions for adding `https://github.com/EHylands/ha-qolsys-panel` as a custom repository.
+On Home Assistant 2026.11 or newer, go to **Settings > Marketplace**, find **Qolsys Panel** by EHylands, install it, and **restart Home Assistant** (**Settings > System > Restart**). A full Core restart is required after Marketplace downloads `custom_components/qolsys_panel` before **Qolsys Panel** will appear in **Add integration**. The Marketplace replaces the separate HACS installation. If missing from search, follow the Marketplace instructions for adding `https://github.com/EHylands/ha-qolsys-panel` as a custom repository.
 
 On an older Home Assistant version, follow the [official HACS setup instructions](https://www.hacs.xyz/docs/use/download/download/) or update Home Assistant first. The Qolsys integration requires Home Assistant 2026.5 or newer.
 
@@ -22,7 +22,7 @@ In Home Assistant:
 2. Select **Qolsys Panel**.
 3. Choose **Automatic Panel Discovery and Pairing** and follow the pairing prompts.
 
-The panel and VM must be on the same subnet for this method. The **3rd Party Connections > Control4** menu belongs to a different integration method; it is not the pairing procedure used here.
+The panel and VM must be on the same subnet for this method. Note that **initial pairing cannot be triggered purely remotely** using only the panel's IP or MAC address: by Qolsys security design, Home Assistant generates a local client key/CSR (`qolsys_panel/pki/<random_mac>/`) and waits while someone physically taps **Pair** on the panel touchscreen (`IQ Remote Devices`) to sign the certificate. Once paired, ongoing local connections happen automatically without touching the panel again. The **3rd Party Connections > Control4** menu belongs to a different integration method; it is not the pairing procedure used here.
 
 ## 3. Verify one sensor
 
