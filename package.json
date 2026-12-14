@@ -1,14 +1,15 @@
 {
   "name": "telus-apple-home",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Prepare Home Assistant on a Windows PC for Qolsys and Apple Home.",
+  "description": "Set up Homebridge and homebridge-qolsys (no VM) for TELUS Qolsys and Apple Home.",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "setup": "node setup-home-assistant.mjs",
+    "setup": "node setup-homebridge.mjs",
+    "check": "node setup-homebridge.mjs --check",
     "test": "node --test"
   }
 }

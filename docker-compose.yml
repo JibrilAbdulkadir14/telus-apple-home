@@ -1,0 +1,16 @@
+services:
+  homebridge:
+    image: homebridge/homebridge:latest
+    container_name: homebridge-telus
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TZ: ${TZ:-America/Edmonton}
+      HOMEBRIDGE_CONFIG_UI_PORT: "8581"
+    volumes:
+      - ./homebridge-data:/homebridge
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

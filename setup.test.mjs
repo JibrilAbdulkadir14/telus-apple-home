@@ -1,103 +1,124 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
-  chooseMemory, createVm, findImage, parseAdapters, parseCliArgs, selectAdapter, validateAsset, verifyFile, VM_NAME
+  listAdapters,
+  parseCliArgs,
+  resolveHomeDir,
+  selectAdapter,
+  updateBridgeConfig,
+  validateNodeVersion,
+  writeUpdatedBridgeConfig
 } from './setup-lib.mjs';
 
-const asset = {
-  name: 'haos_ova-18.4.vdi.zip',
-  browser_download_url: 'https://github.com/home-assistant/operating-system/releases/download/18.4/haos_ova-18.4.vdi.zip',
-  digest: `sha256:${'a'.repeat(64)}`
-};
-
-test('board-only stable releases and prereleases do not hide the latest stable VM image', async () => {
-  const result = await findImage(async () => [
-    { tag_name: '18.5', assets: [{ name: 'haos_rpi4-64-18.5.img.xz' }] },
-    { tag_name: '18.5.rc1', prerelease: true, assets: [asset] },
-    { tag_name: '18.4', prerelease: false, assets: [asset] }
-  ]);
-  assert.equal(result.release, '18.4');
-  assert.equal(result.asset, asset);
+test('validateNodeVersion accepts Node 20+ and distinguishes LTS releases', () => {
+  assert.deepEqual(validateNodeVersion('24.10.0'), { major: 24, isLts: true });
+  assert.deepEqual(validateNodeVersion('22.14.0'), { major: 22, isLts: true });
+  assert.deepEqual(validateNodeVersion('20.18.1'), { major: 20, isLts: true });
+  assert.deepEqual(validateNodeVersion('26.13.1'), { major: 26, isLts: false });
+  assert.throws(() => validateNodeVersion('18.20.0'), /Node\.js 20/);
+  assert.throws(() => validateNodeVersion('invalid'), /Node\.js 20/);
 });
 
-test('image search continues onto another page when recent releases have no VM image', async () => {
-  const urls = [];
-  const result = await findImage(async url => {
-    urls.push(url);
-    return urls.length === 1
-      ? Array.from({ length: 20 }, () => ({ tag_name: 'partial', assets: [] }))
-      : [{ tag_name: '18.4', assets: [asset] }];
+test('listAdapters filters virtual/VPN interfaces and prioritizes physical Wi-Fi/Ethernet', () => {
+  const adapters = listAdapters({
+    'Loopback Pseudo-Interface 1': [{ family: 'IPv4', address: '127.0.0.1', internal: true }],
+    'Cisco AnyConnect': [{ family: 'IPv4', address: '10.250.1.9', internal: false }],
+    'vEthernet (WSL)': [{ family: 'IPv4', address: '172.24.16.1', internal: false }],
+    utun0: [{ family: 'IPv4', address: '100.64.0.2', internal: false }],
+    awdl0: [{ family: 'IPv6', address: 'fe80::1', internal: false }],
+    'Ethernet 4': [{ family: 'IPv4', address: '192.168.56.1', internal: false }],
+    'Unplugged LAN': [{ family: 'IPv4', address: '169.254.10.20', internal: false }],
+    'Wi-Fi': [{ family: 'IPv4', address: '192.168.1.42', internal: false }]
   });
-  assert.equal(urls.length, 2);
-  assert.match(urls[1], /page=2$/);
-  assert.equal(result.asset, asset);
+
+  assert.deepEqual(adapters, [
+    { name: 'Wi-Fi', address: '192.168.1.42', likelyVirtual: false },
+    { name: 'Ethernet 4', address: '192.168.56.1', likelyVirtual: true }
+  ]);
 });
 
-test('downloads must have a digest and come from the exact official release project', () => {
-  assert.throws(() => validateAsset({ ...asset, digest: null }), /SHA-256/);
-  assert.throws(() => validateAsset({ ...asset, browser_download_url: asset.browser_download_url.replace('github.com', 'github.com.example.org') }), /official/);
-  assert.throws(() => validateAsset({ ...asset, browser_download_url: asset.browser_download_url.replace('home-assistant/', 'someone-else/') }), /official/);
-});
-
-test('a changed or corrupted archive is rejected before it can become a VM disk', async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ha-image-test-'));
-  try {
-    const filename = path.join(directory, 'archive.zip');
-    const original = 'official image bytes';
-    const digest = `sha256:${createHash('sha256').update(original).digest('hex')}`;
-    await writeFile(filename, original);
-    await verifyFile(filename, digest);
-    await writeFile(filename, 'changed image bytes');
-    await assert.rejects(verifyFile(filename, digest), /checksum/);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
+test('selectAdapter supports numbers and exact case-insensitive names', () => {
+  const adapters = [
+    { name: 'Wi-Fi', address: '192.168.1.42', likelyVirtual: false },
+    { name: 'en0', address: '192.168.1.43', likelyVirtual: false }
+  ];
+  assert.equal(selectAdapter(adapters, '1'), 'Wi-Fi');
+  assert.equal(selectAdapter(adapters, 'wi-fi'), 'Wi-Fi');
+  assert.equal(selectAdapter(adapters, 'EN0'), 'en0');
+  for (const bad of ['', '0', '3', '-1', '1.5', 'Wi-Fi; whoami', 'eth9']) {
+    assert.throws(() => selectAdapter(adapters, bad));
   }
 });
 
-test('network selection keeps adapter names intact and rejects invalid choices', () => {
-  const adapters = parseAdapters('Name: Intel(R) Wi-Fi 6\r\nStatus: Up\r\n\r\nName: Disconnected Ethernet\r\nStatus: Down\r\n');
-  assert.equal(adapters.length, 1);
-  assert.equal(selectAdapter(adapters, '1'), 'Intel(R) Wi-Fi 6');
-  assert.equal(selectAdapter(adapters, 'intel(r) wi-fi 6'), 'Intel(R) Wi-Fi 6');
-  for (const answer of ['0', '2', '-1', '', '1; command', '1.5', 'Unknown Adapter']) {
-    assert.throws(() => selectAdapter(adapters, answer));
-  }
-});
-
-test('CLI arguments support --adapter and reject unknown flags', () => {
-  assert.deepEqual(parseCliArgs([]), { adapter: null });
-  assert.deepEqual(parseCliArgs(['--adapter', '1']), { adapter: '1' });
-  assert.deepEqual(parseCliArgs(['--adapter=Intel(R) Wi-Fi 6']), { adapter: 'Intel(R) Wi-Fi 6' });
+test('parseCliArgs handles --check and --adapter cleanly', () => {
+  assert.deepEqual(parseCliArgs([]), { adapter: null, checkOnly: false });
+  assert.deepEqual(parseCliArgs(['--check']), { adapter: null, checkOnly: true });
+  assert.deepEqual(parseCliArgs(['--adapter', 'Wi-Fi']), { adapter: 'Wi-Fi', checkOnly: false });
+  assert.deepEqual(parseCliArgs(['--adapter=en0', '--check']), { adapter: 'en0', checkOnly: true });
   assert.throws(() => parseCliArgs(['--adapter']), /--adapter/);
+  assert.throws(() => parseCliArgs(['--adapter=']), /--adapter=/);
   assert.throws(() => parseCliArgs(['--unknown']), /Unknown option/);
 });
 
-test('memory sizing drops to 2048 MB when host free RAM is tight', () => {
-  const gib = 1024 ** 3;
-  assert.equal(chooseMemory(16 * gib, 8 * gib), 4096);
-  assert.equal(chooseMemory(16 * gib, 2 * gib), 2048);
-  assert.equal(chooseMemory(6 * gib, 5 * gib), 2048);
+test('resolveHomeDir preserves normal user home on macOS even under sudo', () => {
+  assert.equal(resolveHomeDir('darwin', '/var/root', { SUDO_USER: 'jibril' }), '/Users/jibril');
+  assert.equal(resolveHomeDir('darwin', '/var/root', { SUDO_USER: 'root' }), '/var/root');
+  assert.equal(resolveHomeDir('darwin', '/var/root', { SUDO_USER: '../etc' }), '/var/root');
+  assert.equal(resolveHomeDir('darwin', '/Users/jibril', {}), '/Users/jibril');
+  assert.equal(resolveHomeDir('win32', 'C:\\Users\\jibril', { SUDO_USER: 'other' }), 'C:\\Users\\jibril');
 });
 
-test('an existing Home Assistant VM prevents every mutation', () => {
-  const calls = [];
-  assert.throws(() => createVm(args => {
-    calls.push(args);
-    return `"${VM_NAME}" {existing-uuid}\n`;
-  }, { adapter: 'Wi-Fi', disk: 'disk.vdi', baseFolder: 'machines', memory: 2048 }), /already exists/);
-  assert.deepEqual(calls, [['list', 'vms']]);
+test('updateBridgeConfig sets ciao advertiser and bind without losing existing config or credentials', () => {
+  const original = JSON.stringify({
+    bridge: {
+      name: 'Homebridge 9F2A',
+      username: '0E:42:AA:BB:CC:DD',
+      port: 51826,
+      pin: '031-45-154',
+      advertiser: 'bonjour-hap'
+    },
+    accessories: [],
+    platforms: [
+      {
+        platform: 'QolsysPanel',
+        Name: 'Qolsys Panel',
+        Host: '192.168.1.50',
+        Port: 12345,
+        SecureToken: 'keep-secret',
+        UserPinCode: '123400'
+      }
+    ]
+  });
+
+  const updated = JSON.parse(updateBridgeConfig(original, 'Wi-Fi'));
+  assert.equal(updated.bridge.name, 'Homebridge 9F2A');
+  assert.equal(updated.bridge.username, '0E:42:AA:BB:CC:DD');
+  assert.equal(updated.bridge.pin, '031-45-154');
+  assert.equal(updated.bridge.advertiser, 'ciao');
+  assert.deepEqual(updated.bridge.bind, ['Wi-Fi']);
+  assert.equal(updated.platforms[0].SecureToken, 'keep-secret');
 });
 
-test('a VM configuration failure prevents later commands and startup', () => {
-  const calls = [];
-  assert.throws(() => createVm(args => {
-    calls.push(args[0]);
-    if (args[0] === 'modifyvm') throw new Error('adapter unavailable');
-    return '';
-  }, { adapter: 'Wi-Fi', disk: 'disk.vdi', baseFolder: 'machines', memory: 2048 }), /adapter unavailable/);
-  assert.deepEqual(calls, ['list', 'createvm', 'modifyvm']);
+test('writeUpdatedBridgeConfig writes atomically and cleans up on malformed JSON', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'hb-config-test-'));
+  try {
+    const validPath = path.join(dir, 'config.json');
+    await writeFile(validPath, '{"bridge":{"name":"HB","pin":"111-22-333"},"platforms":[]}');
+    await writeUpdatedBridgeConfig(validPath, 'en0');
+    const saved = JSON.parse(await readFile(validPath, 'utf8'));
+    assert.equal(saved.bridge.advertiser, 'ciao');
+    assert.deepEqual(saved.bridge.bind, ['en0']);
+    assert.equal(saved.bridge.pin, '111-22-333');
+
+    const badPath = path.join(dir, 'broken.json');
+    await writeFile(badPath, '{not-json');
+    await assert.rejects(writeUpdatedBridgeConfig(badPath, 'en0'), /not valid JSON/);
+    const files = await readdir(dir);
+    assert.equal(files.some(name => name.endsWith('.partial')), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

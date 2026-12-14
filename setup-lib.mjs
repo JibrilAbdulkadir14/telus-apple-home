@@ -1,63 +1,52 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 
-export const VM_NAME = 'HomeAssistant-TELUS';
-const RELEASES_API = 'https://api.github.com/repos/home-assistant/operating-system/releases';
+export const ALLOW_SCRIPTS_ARG =
+  '--allow-scripts=homebridge-config-ui-x,@homebridge/node-pty-prebuilt-multiarch,macos-temperature-sensor,osx-temperature-sensor';
+export const QOLSYS_PLUGIN = 'homebridge-qolsys';
+export const FIREWALL_RULE_NAME = 'Homebridge (Node.js)';
 
-export function validateAsset(asset) {
-  if (!/^haos_ova-\d+(?:\.\d+)+\.vdi\.zip$/.test(asset?.name ?? '')) {
-    throw new Error('Expected an official x86-64 VirtualBox Home Assistant image.');
+const VIRTUAL_NAME_PREFIX =
+  /^(?:loopback|vethernet|virtualbox|vmware|utun|awdl|llw|bridge|docker|br-|veth|tailscale|tun|tap|wg|gif|stf|ap\d)/i;
+const VIRTUAL_NAME_SUBSTRING =
+  /hyper-v|vpn|anyconnect|cisco|virtualbox|vmware|wsl|teredo|isatap|bluetooth/i;
+
+export function validateNodeVersion(versionString) {
+  const major = Number(String(versionString ?? '').split('.')[0]);
+  if (!Number.isSafeInteger(major) || major < 20) {
+    throw new Error('Node.js 20 or newer is required (Node.js 22 LTS or 24 LTS recommended).');
   }
-  const url = new URL(asset.browser_download_url);
-  if (url.protocol !== 'https:' || url.hostname !== 'github.com' ||
-      !url.pathname.startsWith('/home-assistant/operating-system/releases/download/') ||
-      decodeURIComponent(url.pathname.split('/').at(-1)) !== asset.name) {
-    throw new Error('The image URL is not an official Home Assistant release asset.');
-  }
-  if (!/^sha256:[a-f0-9]{64}$/i.test(asset.digest ?? '')) {
-    throw new Error('GitHub did not supply a SHA-256 digest. Stopping before downloading.');
-  }
-  return asset;
+  return { major, isLts: major === 20 || major === 22 || major === 24 };
 }
 
-export async function findImage(fetchJson) {
-  // Some stable releases update only specific boards and have no VM images.
-  for (let page = 1; page <= 3; page++) {
-    const releases = await fetchJson(`${RELEASES_API}?per_page=20&page=${page}`);
-    if (!Array.isArray(releases)) throw new Error('GitHub returned an unexpected release list.');
-    for (const release of releases) {
-      if (release.draft || release.prerelease) continue;
-      const asset = release.assets?.find(a => /^haos_ova-\d+(?:\.\d+)+\.vdi\.zip$/.test(a.name));
-      if (asset) return { release: release.tag_name, asset: validateAsset(asset) };
-    }
-    if (releases.length < 20) break;
+export function listAdapters(networkInterfaces) {
+  const results = [];
+  for (const [rawName, entries] of Object.entries(networkInterfaces ?? {})) {
+    const name = rawName.trim();
+    if (!name || VIRTUAL_NAME_PREFIX.test(name) || VIRTUAL_NAME_SUBSTRING.test(name)) continue;
+    const ipv4 = (entries ?? []).find(entry =>
+      (entry?.family === 'IPv4' || entry?.family === 4) &&
+      !entry.internal &&
+      typeof entry.address === 'string' &&
+      !entry.address.startsWith('169.254.')
+    );
+    if (!ipv4) continue;
+    // 192.168.56.1 is VirtualBox's default Host-Only adapter IP on Windows ("Ethernet N").
+    const likelyVirtual = ipv4.address === '192.168.56.1';
+    results.push({ name, address: ipv4.address, likelyVirtual });
   }
-  throw new Error('No stable x86-64 VirtualBox image was found in the recent official releases.');
-}
-
-export async function verifyFile(filename, digest) {
-  if (!/^sha256:[a-f0-9]{64}$/i.test(digest ?? '')) throw new Error('Invalid SHA-256 digest.');
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(filename)) hash.update(chunk);
-  if (hash.digest('hex') !== digest.slice(7).toLowerCase()) {
-    throw new Error('The image checksum does not match. This image will not be used.');
-  }
-}
-
-export function parseAdapters(output) {
-  return output.split(/\r?\n\s*\r?\n/).flatMap(block => {
-    const name = block.match(/^Name:\s*(.+)$/m)?.[1].trim();
-    const status = block.match(/^Status:\s*(.+)$/m)?.[1].trim();
-    return name && /^up$/i.test(status ?? '') ? [{ name, status }] : [];
-  });
+  return results.sort((a, b) => Number(a.likelyVirtual) - Number(b.likelyVirtual));
 }
 
 export function selectAdapter(adapters, answer) {
-  const trimmed = answer.trim();
+  const trimmed = String(answer ?? '').trim();
   if (!trimmed) throw new Error('Enter the number of your home network adapter.');
   if (/^\d+$/.test(trimmed)) {
     const index = Number(trimmed) - 1;
-    if (!Number.isSafeInteger(index) || !adapters[index]) throw new Error('That adapter number is not in the list.');
+    if (!Number.isSafeInteger(index) || !adapters[index]) {
+      throw new Error('That adapter number is not in the list.');
+    }
     return adapters[index].name;
   }
   const byName = adapters.find(adapter => adapter.name.toLowerCase() === trimmed.toLowerCase());
@@ -67,9 +56,12 @@ export function selectAdapter(adapters, answer) {
 
 export function parseCliArgs(argv) {
   let adapter = null;
+  let checkOnly = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--adapter') {
+    if (arg === '--check') {
+      checkOnly = true;
+    } else if (arg === '--adapter') {
       const value = argv[++i];
       if (!value || value.startsWith('--')) throw new Error('Pass an adapter number or name after --adapter.');
       adapter = value;
@@ -81,33 +73,51 @@ export function parseCliArgs(argv) {
       throw new Error(`Unknown option: ${arg}`);
     }
   }
-  return { adapter };
+  return { adapter, checkOnly };
 }
 
-export function chooseMemory(totalBytes, freeBytes = totalBytes) {
-  if (totalBytes < 8 * 1024 ** 3) return 2048;
-  // Avoid failing VM startup when host RAM is currently heavily in use.
-  return freeBytes >= 5 * 1024 ** 3 ? 4096 : 2048;
-}
-
-export function assertVmAbsent(runVBox, name = VM_NAME) {
-  const vms = runVBox(['list', 'vms']);
-  if (vms.split(/\r?\n/).some(line => line.startsWith(`"${name}" {`))) {
-    throw new Error(`${name} already exists. Open VirtualBox to inspect or start it; setup will not replace it.`);
+export function resolveHomeDir(platform, homedir, env = {}) {
+  if (platform === 'darwin' && homedir === '/var/root' && /^[a-zA-Z0-9._-]+$/.test(env.SUDO_USER ?? '') && env.SUDO_USER !== 'root') {
+    return path.posix.join('/Users', env.SUDO_USER);
   }
+  return homedir;
 }
 
-export function createVm(runVBox, { adapter, disk, baseFolder, memory }) {
-  assertVmAbsent(runVBox);
-  runVBox(['createvm', '--name', VM_NAME, '--ostype', 'Linux_64', '--basefolder', baseFolder, '--register']);
-  runVBox(['modifyvm', VM_NAME, '--memory', String(memory), '--cpus', '2',
-    '--firmware', 'efi', '--ioapic', 'on', '--rtc-use-utc', 'on',
-    '--graphicscontroller', 'vmsvga', '--vram', '16', '--audio-enabled', 'off',
-    '--boot1', 'disk', '--boot2', 'none', '--boot3', 'none', '--boot4', 'none',
-    '--nic1', 'bridged', '--bridge-adapter1', adapter,
-    '--nic-promisc1', 'allow-all', '--cable-connected1', 'on']);
-  runVBox(['storagectl', VM_NAME, '--name', 'SATA', '--add', 'sata', '--controller', 'IntelAhci']);
-  runVBox(['storageattach', VM_NAME, '--storagectl', 'SATA', '--port', '0', '--device', '0',
-    '--type', 'hdd', '--medium', disk]);
-  runVBox(['startvm', VM_NAME, '--type', 'gui']);
+export function updateBridgeConfig(rawJson, adapterName) {
+  if (!adapterName || typeof adapterName !== 'string') {
+    throw new Error('A valid network adapter name is required.');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('Existing Homebridge config.json is not valid JSON; refusing to modify it.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Existing Homebridge config.json must contain a JSON object.');
+  }
+  const bridge = parsed.bridge && typeof parsed.bridge === 'object' && !Array.isArray(parsed.bridge)
+    ? parsed.bridge
+    : {};
+  const updated = {
+    ...parsed,
+    bridge: {
+      ...bridge,
+      advertiser: 'ciao',
+      bind: [adapterName]
+    }
+  };
+  return `${JSON.stringify(updated, null, 4)}\n`;
+}
+
+export async function writeUpdatedBridgeConfig(configPath, adapterName) {
+  const current = await readFile(configPath, 'utf8');
+  const next = updateBridgeConfig(current, adapterName);
+  const partial = `${configPath}.${randomUUID()}.partial`;
+  try {
+    await writeFile(partial, next, { encoding: 'utf8', flag: 'wx' });
+    await rename(partial, configPath);
+  } finally {
+    await rm(partial, { force: true });
+  }
 }

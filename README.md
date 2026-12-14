@@ -1,71 +1,102 @@
 # TELUS security in Apple Home
 
-Use Home Assistant on a Windows PC to bring supported Qolsys sensors and devices into Apple Home. The first milestone is local access from an iPhone on the same home network. Continuous operation, remote access and household sharing are later milestones.
+Use [Homebridge](https://homebridge.io/) and [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) to bring a TELUS Qolsys IQ security panel and its sensors into Apple Home over your local network—**with no VirtualBox or VM required** on Windows or macOS, and a ready-to-run Docker Compose setup for moving to an always-on NAS later.
 
-**Status:** Windows VM setup, Home Assistant OS 18.4 (`2026.12.2`) boot over bridged Wi-Fi, local onboarding, and `EHylands/ha-qolsys-panel` installation from Marketplace are verified on Windows 11 with VirtualBox 7.2. Home Assistant has generated its local PKI client key and is ready to pair; physical touchscreen pairing on the Qolsys panel (`IQ Remote Devices > Pair`) and Apple HomeKit Bridge setup are the remaining steps.
+## Start on Windows (no VM)
 
-## Start on Windows
+Use a Windows 10/11 PC connected to the same home Wi-Fi or Ethernet network as your Qolsys panel.
 
-Use a personal Intel/AMD 64-bit Windows PC, on the home network, with virtualization enabled. Allow space for a growing VM disk; 32 GB free is a sensible starting point. Home Assistant receives 2 CPUs and 2 GB RAM, or 4 GB on a PC with at least 8 GB RAM and sufficient free memory.
+1. Make sure **Git** and **Node.js 20+** (Node.js **22 LTS** or **24 LTS** recommended) are installed. Check with `git --version` and `node --version`; install from [Git](https://git-scm.com/downloads/win) and [Node.js](https://nodejs.org/en/download) if needed.
 
-1. Install [Oracle VirtualBox for Windows](https://www.virtualbox.org/wiki/Downloads). The base package is sufficient; the Extension Pack is not needed for this project. If using Windows Package Manager, run this from an administrator Command Prompt:
-
-   ```bat
-   winget install --exact --id Oracle.VirtualBox --source winget
-   ```
-
-   Finish the installer and restart Windows if requested.
-
-2. Open a regular Command Prompt. Git and Node.js 20 or newer are needed for the commands below. Check them with `git --version` and `node --version`; get them from [Git](https://git-scm.com/downloads/win) and [Node.js](https://nodejs.org/en/download) if missing.
-
-3. Clone this project into a new folder, then run setup:
+2. Clone this repository in a regular Command Prompt (optional: run `npm run check` first to preview detected network interfaces without changing anything):
 
    ```bat
    cd /d "%USERPROFILE%"
    git clone https://github.com/JibrilAbdulkadir14/telus-apple-home.git
    cd telus-apple-home
+   npm run check
+   ```
+
+   No `npm install` is needed in this repository: the setup script uses Node.js built-in modules only.
+
+3. Open **Command Prompt as Administrator** (needed once so Windows can register the `Homebridge` background service and Private-network firewall rule), then run setup:
+
+   ```bat
+   cd /d "%USERPROFILE%\telus-apple-home"
    npm run setup
    ```
 
-   No `npm install` is needed: the setup uses Node.js built-in modules only.
+   Select the physical Wi-Fi or Ethernet adapter connected to your Qolsys panel's network (or pass `npm run setup -- --adapter 1` / `--adapter "Wi-Fi"`).
 
-4. Enter the number (or exact name) of the physical Wi-Fi or Ethernet adapter connected to your Qolsys panel's network, or pass `npm run setup -- --adapter 1` (or `--adapter "<Adapter Name>"`) for non-interactive runs. The script loads Windows system root CAs alongside Node's defaults (supporting networks with endpoint TLS inspection), finds the newest stable x86-64 VM image, verifies GitHub's SHA-256 digest, extracts the VDI disk, sizes RAM automatically based on available host memory (4 GB when at least 5 GB is free on an 8 GB+ PC, otherwise 2 GB so VirtualBox can lock memory reliably), and starts `HomeAssistant-TELUS` with UEFI, `vmsvga` graphics, UTC clock, and bridged networking (`--nic-promisc1 allow-all` for mDNS discovery). It skips releases that contain updates only for other hardware.
+4. Open [Homebridge UI](http://localhost:8581) in your browser and create your local Homebridge administrator account.
 
-5. Wait a few minutes for initial preparation, then open [Home Assistant](http://homeassistant.local) (Home Assistant OS 18.4 / Core 2026.12+ serves the web UI directly on port `80`; older releases use `http://homeassistant.local:8123`). You can check supervisor readiness at `http://homeassistant.local:4357` (`Supervisor: Connected`, `Health: Healthy`). If `.local` mDNS does not resolve, use `http://<VM IPv4 address>` from the VirtualBox console. Create your local account and select the appropriate home time zone.
+5. Follow [Pair Qolsys and Apple Home](pair-qolsys.md).
 
-6. Follow [Pair Qolsys and Apple Home](pair-qolsys.md).
+## Start on macOS (MacBook Pro / Mac, no VM)
 
-## What the script changes
+macOS includes native Apple Bonjour/mDNS on both Apple Silicon and Intel Macs:
 
-It creates a new VM and its disk under `%USERPROFILE%\HomeAssistant-TELUS`, outside the Git checkout. It asks which home network adapter to bridge. An existing VM with the same name stops setup before any VM is changed. Setup does not install software, change Windows sleep settings, open router ports or contact the alarm panel.
+1. Install **Node.js LTS (22 or 24)** from [Node.js](https://nodejs.org/en/download) (or `brew install node@24`), then verify in **Terminal** with `node -v` and `npm -v`.
 
-While testing, leave the PC awake and the VM running. When either stops, bridged accessories become unavailable in Apple Home. Later, the installation can move to dedicated hardware; continuous service is not configured by this project yet.
+2. Clone this repository and run setup (macOS Terminal will prompt for your password for `sudo` when registering the `launchd` service):
+
+   ```sh
+   cd ~
+   git clone https://github.com/JibrilAbdulkadir14/telus-apple-home.git
+   cd telus-apple-home
+   npm run setup
+   ```
+
+3. Open [Homebridge UI](http://localhost:8581), create your local Homebridge admin account, allow local network access if macOS prompts, and follow [Pair Qolsys and Apple Home](pair-qolsys.md).
+
+## Move to a NAS later (24/7 always-on server)
+
+While testing on a Windows PC or MacBook Pro, bridged accessories are available in Apple Home whenever the computer is awake and connected to home Wi-Fi/Ethernet. When you get a NAS (Synology, UGREEN, QNAP, TrueNAS, Unraid) with Docker:
+
+1. In your existing Homebridge UI (**... > Backup & Restore**), download a `.tar.gz` backup onto your home machine.
+2. On the NAS, clone this repository (or point Portainer / Dockge at `https://github.com/JibrilAbdulkadir14/telus-apple-home.git`) and start [docker-compose.yml](docker-compose.yml):
+
+   ```sh
+   docker compose up -d
+   ```
+
+3. Open `http://<NAS-IPv4>:8581`, click **Restore from Backup**, upload your backup archive, and update **Settings > Network** to bind the NAS Ethernet interface—keeping your Qolsys pairing and Apple Home rooms intact.
+
+## What `npm run setup` changes
+
+- Installs `homebridge` and `homebridge-config-ui-x` globally via `npm`.
+- Registers `hb-service` so Homebridge starts automatically in the background, storing all runtime data in `%USERPROFILE%\.homebridge` (Windows) or `~/.homebridge` (macOS), **outside** this Git checkout.
+- Installs the verified [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) plugin into Homebridge.
+- Sets `"advertiser": "ciao"` and `"bind": ["<selected adapter>"]` inside `.homebridge/config.json` (preserving all existing bridge credentials, accessories and plugin settings) so VPN and virtual adapters do not hijack HomeKit mDNS.
+- On Windows, adds an idempotent inbound Windows Defender Firewall rule (`Homebridge (Node.js)`) restricted strictly to the **Private** network profile for `node.exe`.
+- Does **not** change OS sleep settings, open router ports, store secrets in Git, or contact the Qolsys alarm panel.
 
 ## Scope and privacy
 
-The starting scope is door/window status, supported motion events and compatible lights. Live camera video needs a separate check of each TELUS camera model and a usable stream; the Qolsys connection does not establish that automatically.
+The scope with [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) is local security partition control (`Off`, `Home`/Stay, `Away`) and panel RF/wired sensors (door/window/tilt contact sensors, motion/occupancy sensors, water leak, smoke/CO, heat/freeze, glass break, and IQ doorbell sensor events). Panel Z-Wave devices and live camera video are not exposed by `homebridge-qolsys` and require separate integrations.
 
-Only setup code belongs in this repository. Keep panel codes, pairing certificates, Home Assistant configuration, backups, videos and tokens on the home system. Ignore rules are a backstop, not a substitute for reviewing files before committing. Local integration reduces the need for additional cloud connections; it does not remove any existing TELUS cloud service.
+Only setup code and container templates belong in this repository. Keep panel PIN codes, Control4 Secure Tokens, Homebridge `config.json` / `auth.json` files, backups and `./homebridge-data` on the home system. Ignore rules are a backstop, not a substitute for reviewing `git status` before committing. Local integration reduces the need for extra cloud polling; it does not remove any existing TELUS cloud service.
 
 ## Troubleshooting
 
-- **Virtualization error:** check Task Manager > Performance > CPU > Virtualization. If disabled, enable Intel VT-x or AMD-V in the PC firmware using the PC manufacturer's instructions.
-- **VM already exists:** open VirtualBox and inspect or start `HomeAssistant-TELUS`. Do not rerun setup to recreate it.
-- **VM setup failed part way through:** inspect that VM in VirtualBox. Keep its disk; the script does not delete anything automatically. Share the error text before changing or removing it.
-- **TLS / certificate error (`UNABLE_TO_GET_ISSUER_CERT_LOCALLY`):** setup automatically loads Windows OS root CAs via `node:tls` when supported (Node.js 22.15+ / 24+). On older Node 20 builds behind corporate/endpoint TLS inspection, run `node --use-system-ca setup-home-assistant.mjs` or upgrade Node.js.
-- **Home Assistant cannot be reached:** on Home Assistant OS 18.4+ (`2026.12+`), open `http://homeassistant.local` or `http://<VM IPv4>` without `:8123` (and check Observer health at `http://<VM IPv4>:4357`). Verify in the VM console that an IPv4 address was assigned and that the selected adapter is the physical home network, not a guest Wi-Fi network with client isolation.
-- **Qolsys Panel missing from Add Integration:** after installing **Qolsys Panel** from **Settings > Marketplace**, do a full Home Assistant restart (**Settings > System > Restart** in the top-right) so Core loads `custom_components/qolsys_panel`.
-- **Checksum error:** do not use the archive. Remove only the downloaded ZIP named in the setup output, then retry the official download.
-- **Later starts:** open VirtualBox and click Start on `HomeAssistant-TELUS`. To shut down, use Home Assistant's system shutdown before closing the VM.
+- **"Open Command Prompt as Administrator":** right-click **Command Prompt** (or **Terminal**), choose **Run as administrator**, `cd` into the repository, and rerun `npm run setup`.
+- **"No Response" in Apple Home on Windows:**
+  1. Disconnect any active work VPN (such as Cisco AnyConnect / Secure Client) that blocks local LAN multicast/TCP traffic.
+  2. Confirm your Windows Wi-Fi/Ethernet network profile is set to **Private network** (Settings > Network & internet > Properties) so the Private firewall rule applies.
+  3. In Homebridge UI (**Settings > Network**), confirm **mDNS Advertiser** is **`Ciao`** and your physical home adapter is checked.
+- **`EBADENGINE` warning on Node.js 26:** `homebridge-qolsys@0.5.2` lists Node `20 || 22 || 24` in `engines`. The npm engine warning on Node 26 is non-fatal; if any native module ever has trouble after a Node upgrade, install **Node.js 24 LTS** or run `hb-service rebuild`.
+- **Control4 token expired before Homebridge connected:** the Qolsys panel only keeps the Control4 pairing slot open for about **10 minutes** after enabling it before disabling Control4 and rebooting. `npm run setup` pre-installs `homebridge-qolsys` first so you can paste the Secure Token and save right away.
+- **Useful service commands:** check logs or restart anytime via Homebridge UI (`http://localhost:8581`), or from a terminal with `hb-service logs` and `hb-service restart` (`sudo hb-service restart` on macOS).
 
 ## Validation
 
-Run `npm test`. Unit tests cover release selection, archive SHA-256 integrity, adapter number/name selection, `--adapter` CLI argument parsing, dynamic host RAM sizing, existing VM protection, and stopping before boot after a configuration failure. These checks do not replace a Windows VM boot or live panel-pairing test.
+Run `npm test` for unit tests (Node version validation, virtual/VPN adapter filtering, adapter selection, CLI flags, macOS `SUDO_USER` home resolution, and lossless `config.json` `ciao` + `bind` updates) and `npm run check` for a read-only local preflight check.
 
 ## Primary references
 
-- [Home Assistant on Windows](https://www.home-assistant.io/installation/windows/)
-- [Official Home Assistant OS releases](https://github.com/home-assistant/operating-system/releases)
-- [Qolsys Panel community integration](https://github.com/EHylands/ha-qolsys-panel)
-- [Home Assistant Marketplace](https://www.home-assistant.io/integrations/marketplace/)
-- [HomeKit Bridge](https://www.home-assistant.io/integrations/homekit/)
+- [Homebridge](https://homebridge.io/)
+- [`homebridge-qolsys` on npm (`Homebridge Qolsys Panel`)](https://www.npmjs.com/package/homebridge-qolsys)
+- [`EHylands/homebridge-qolsys` documentation](https://github.com/EHylands/homebridge-qolsys)
+- [Install Homebridge on Windows](https://github.com/homebridge/homebridge/wiki/Install-Homebridge-on-Windows-10)
+- [Install Homebridge on macOS](https://github.com/homebridge/homebridge/wiki/Install-Homebridge-on-macOS)
+- [Install Homebridge on Docker (NAS)](https://github.com/homebridge/homebridge/wiki/Install-Homebridge-on-Docker)
