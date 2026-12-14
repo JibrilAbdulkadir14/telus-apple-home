@@ -32,22 +32,19 @@ Use a Windows 10/11 PC connected to the same home Wi-Fi or Ethernet network as y
 
 5. Follow [Pair Qolsys and Apple Home](pair-qolsys.md) (and see [Cameras in Apple Home](cameras.md) for `ADC-V723`, `ADC-V722W`, and `ADC-VDB105`).
 
-## Start on macOS (MacBook Pro / Mac, no VM)
+## Start on macOS (MacBook Pro / Mac — Zero Manual Downloads)
 
-macOS includes native Apple Bonjour/mDNS on both Apple Silicon and Intel Macs:
+Open **Terminal** (`Cmd + Space` -> type `Terminal` -> press Enter) and paste this **single command**—you do not need to manually download Node.js, plugins, or any files:
 
-1. Install **Node.js LTS (22 or 24)** from [Node.js](https://nodejs.org/en/download) (or `brew install node@24`), then verify in **Terminal** with `node -v` and `npm -v`.
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
+```
 
-2. Clone this repository and run setup (macOS Terminal will prompt for your password for `sudo` when registering the `launchd` service):
-
-   ```sh
-   cd ~
-   git clone https://github.com/JibrilAbdulkadir14/telus-apple-home.git
-   cd telus-apple-home
-   npm run setup
-   ```
-
-3. Open [Homebridge UI](http://localhost:8581), create your local Homebridge admin account, allow local network access if macOS prompts, and follow [Pair Qolsys and Apple Home](pair-qolsys.md).
+What [start-mac.command](start-mac.command) does automatically on its own:
+1. Installs **Node.js 24 LTS** (SHA-256 verified) if Node 20+ is not already on your Mac.
+2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, and **`homebridge-qolsys`**.
+3. Prompts in Terminal for your **TELUS / Alarm.com Login Name** and **Password** (stored locally in `~/.homebridge/config.json` with `0600` permissions—never in Git) and sets up the **TELUS Security Child Bridge** with `Ciao` mDNS automatically.
+4. Registers the `hb-service` background service so Homebridge stays running automatically, waits for port `8581`, and **opens `http://localhost:8581` automatically in your browser** so you can scan the QR code into Apple Home!
 
 ## Move to a NAS later (24/7 always-on server)
 

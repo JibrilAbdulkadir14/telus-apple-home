@@ -165,7 +165,7 @@ async function main() {
   }
 
   console.log(`\nInstalling ${QOLSYS_PLUGIN} (https://www.npmjs.com/package/homebridge-qolsys)...`);
-  runCommand(platform, 'hb-service', ['add', QOLSYS_PLUGIN, '-U', storagePath], { sudo: platform === 'darwin', env });
+  runCommand(platform, 'npm', ['install', '-g', '--ignore-scripts', QOLSYS_PLUGIN], { sudo: true, env });
 
   if (await waitForFile(configPath)) {
     console.log(`Configuring Homebridge mDNS advertiser (ciao) and binding to "${adapter}"...`);
