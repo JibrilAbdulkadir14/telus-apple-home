@@ -1,6 +1,27 @@
-# TELUS security in Apple Home
+# TELUS SmartHome Security in Apple Home (Homebridge)
 
-Use [Homebridge](https://homebridge.io/) and [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) to bring a TELUS Qolsys IQ security panel and its sensors into Apple Home over your local network—**with no VirtualBox or VM required** on Windows or macOS, and a ready-to-run Docker Compose setup for moving to an always-on NAS later.
+Bring your **TELUS SmartHome Security** system (Qolsys IQ Panel, sensors, smart locks, thermostat, and smart home devices) into **Apple Home** using [Homebridge](https://homebridge.io/)—**with zero VirtualBox / VM required** on **macOS (MacBook Pro)** or **Windows**, automatic background startup after every reboot, and a 1-click backup path to an always-on **NAS** later.
+
+> **Verified Live Setup:** Running natively on **MacBook Pro** (`launchd` auto-start) and paired with **iPhone Apple Home**, bridging **15 TELUS devices**: Qolsys Security Panel (`Stay` / `Away` / `Off`), Front Door Smart Lock, Front / Garage / Patio Door & Window Contact Sensors, Living Room & Basement Motion Sensors, Upstairs Smoke & Basement CO Detectors, Home Thermostat, and Camera / Doorbell Motion Alerts.
+
+---
+
+## Start on macOS (MacBook Pro / Mac — Zero Manual Downloads)
+
+Open **Terminal** (`Cmd + Space` -> type `Terminal` -> press Enter) and paste this **single command**:
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
+```
+
+What [start-mac.command](start-mac.command) does automatically:
+1. Downloads, SHA-256-verifies, and installs **Node.js 24 LTS** if Node 20+ is not already installed.
+2. Installs **Homebridge**, **Homebridge UI**, **[`homebridge-node-alarm-dot-com`](https://www.npmjs.com/package/homebridge-node-alarm-dot-com)** (TELUS / Alarm.com), and **[`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys)** (local Qolsys Control4).
+3. Optionally pre-configures your TELUS / Alarm.com login and **TELUS Security Child Bridge** (`Ciao` mDNS) locally in `~/.homebridge/config.json` (`0600` permissions—never stored in Git).
+4. Registers the macOS **`launchd` background service** (`hb-service`) so Homebridge **starts automatically every time your MacBook turns on**, then opens **`http://localhost:8581`** in your browser.
+5. Follow [Pair TELUS / Qolsys and Apple Home](pair-qolsys.md) to scan the **Child Bridge QR code** into Apple Home on your iPhone.
+
+---
 
 ## Start on Windows (Zero Manual Downloads — Auto-Starts on Boot)
 
@@ -12,77 +33,82 @@ irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/s
 
 *(Or clone the repository and double-click [start-windows.cmd](start-windows.cmd).)*
 
-What [start-windows.ps1](start-windows.ps1) does automatically on its own:
+What [start-windows.ps1](start-windows.ps1) does automatically:
 1. Installs **Node.js LTS** via `winget` if Node 20+ is not already installed.
 2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, and **`homebridge-qolsys`**.
-3. Prompts in PowerShell for your **TELUS / Alarm.com Login Name** and **Password**, binds your active home Wi-Fi/Ethernet adapter with **`Ciao` mDNS**, and configures the **TELUS Security Child Bridge**.
-4. Prompts once via Windows UAC to register the **`Homebridge` Windows Service** (starts automatically on every Windows boot) and allow `node.exe` from your local subnet (`remoteip=localsubnet`). If Administrator access is unavailable, it automatically falls back to a silent **Windows Startup folder** launcher (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) so Homebridge still starts automatically whenever you sign in.
-5. Opens **`http://localhost:8581`** automatically in your browser!
+3. Detects your physical home Wi-Fi/Ethernet adapter (skipping VPN, WSL, and VirtualBox adapters), sets **`Ciao` mDNS**, and configures the **TELUS Security Child Bridge** in `%USERPROFILE%\.homebridge\config.json`.
+4. **Configures automatic startup on every reboot:**
+   - **With Administrator UAC:** registers the native **`Homebridge` Windows Service** and adds a local-subnet Windows Firewall rule (`remoteip=localsubnet profile=domain,private`) so iPhones on home Wi-Fi can pair immediately.
+   - **Without Administrator rights (managed laptops):** automatically installs a silent launcher in your Windows **Startup folder** (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) so Homebridge starts automatically whenever you sign in.
+5. Opens **`http://localhost:8581`** automatically in your browser.
 
 > **Important:** Only leave **one** computer (either your MacBook Pro, your Windows PC, or your future NAS) actively running the same TELUS / Alarm.com login at a time so two servers do not compete for the same session or duplicate accessories in Apple Home.
 
-## Start on macOS (MacBook Pro / Mac — Zero Manual Downloads)
+---
 
-Open **Terminal** (`Cmd + Space` -> type `Terminal` -> press Enter) and paste this **single command**—you do not need to manually download Node.js, plugins, or any files:
+## What Works in Apple Home (Current Setup)
 
-```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
-```
+| Category | Devices in Apple Home | How It Connects |
+| :--- | :--- | :--- |
+| **Security System** | Qolsys IQ Panel (`Stay`, `Away`, `Night`, `Off`) | `homebridge-node-alarm-dot-com` (WebSocket real-time updates) |
+| **Doors, Windows & Locks** | Front Door Lock, Front Door, Garage Door, Patio Door, Washroom Window | `homebridge-node-alarm-dot-com` |
+| **Climate & Safety** | Home Thermostat, Living Room & Basement Motion, Upstairs Smoke, Basement CO | `homebridge-node-alarm-dot-com` |
+| **Camera / Doorbell Alerts** | Front Doorbell (`ADC-VDB105`), Backyard & Garage (`ADC-V723` / `ADC-V722W`), Panel Camera | Motion / doorbell event triggers via `homebridge-node-alarm-dot-com`; see [cameras.md](cameras.md) for live video options |
+| **Smart TVs & Other Brands** | LG webOS, Samsung Tizen, Sony/Google TV, Roku, Govee, Kasa/Tapo, Vacuums, etc. | Install verified plugins in `http://localhost:8581` -> **Plugins** (enable **Child Bridge** per brand; add TVs in Apple Home via **+ > Add Accessory > More Options...**) |
 
-What [start-mac.command](start-mac.command) does automatically on its own:
-1. Installs **Node.js 24 LTS** (SHA-256 verified) if Node 20+ is not already on your Mac.
-2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, and **`homebridge-qolsys`**.
-3. Prompts in Terminal for your **TELUS / Alarm.com Login Name** and **Password** (stored locally in `~/.homebridge/config.json` with `0600` permissions—never in Git) and sets up the **TELUS Security Child Bridge** with `Ciao` mDNS automatically.
-4. Registers the `hb-service` background service so Homebridge stays running automatically, waits for port `8581`, and **opens `http://localhost:8581` automatically in your browser** so you can scan the QR code into Apple Home!
+---
 
-## Move to a NAS later (24/7 always-on server)
+## Restarting & Day-to-Day Operation
 
-While testing on a Windows PC or MacBook Pro, bridged accessories are available in Apple Home whenever the computer is awake and connected to home Wi-Fi/Ethernet. When you get a NAS (Synology, UGREEN, QNAP, TrueNAS, Unraid) with Docker:
+- **Turning your MacBook or PC off and back on:** You do **not** need to rerun any script. The background service starts Homebridge automatically on boot/login; within ~15–30 seconds of reconnecting to home Wi-Fi, all accessories come back online in Apple Home automatically.
+- **Opening the dashboard anytime:** Visit **`http://localhost:8581`**.
+- **Manual service controls (optional):**
+  - macOS Terminal: `sudo hb-service restart` | `sudo hb-service stop` | `sudo hb-service start` | `hb-service logs`
+  - Windows (Admin Command Prompt): `hb-service restart` | `hb-service stop` | `hb-service start` | `hb-service logs`
 
-1. In your existing Homebridge UI (**... > Backup & Restore**), download a `.tar.gz` backup onto your home machine.
-2. On the NAS, clone this repository (or point Portainer / Dockge at `https://github.com/JibrilAbdulkadir14/telus-apple-home.git`) and start [docker-compose.yml](docker-compose.yml):
+---
+
+## Move to a NAS Later (24/7 Always-On Server)
+
+While running on a MacBook Pro or Windows PC, accessories show *"No Response"* only when the computer is asleep, powered off, or away from home Wi-Fi. When you get a NAS (Synology, UGREEN, QNAP, TrueNAS, Unraid) with Docker:
+
+1. Open `http://localhost:8581` -> **`...` (top-right) > Backup & Restore > Download Backup Archive** (`.tar.gz`).
+2. Stop Homebridge on your laptop (`sudo hb-service stop` on macOS) so both machines do not share the same login simultaneously.
+3. On the NAS, clone this repository (or point Portainer / Dockge at `https://github.com/JibrilAbdulkadir14/telus-apple-home.git`) and run [docker-compose.yml](docker-compose.yml):
 
    ```sh
    docker compose up -d
    ```
+   *(Or `docker compose --profile cameras up -d` to also start **Scrypted** alongside Homebridge; see [cameras.md](cameras.md).)*
 
-3. Open `http://<NAS-IPv4>:8581`, click **Restore from Backup**, upload your backup archive, and update **Settings > Network** to bind the NAS Ethernet interface—keeping your Qolsys pairing and Apple Home rooms intact.
+4. Open `http://<NAS-IPv4>:8581`, click **Restore from Backup**, and upload your `.tar.gz` archive—bringing all TELUS devices, TVs, and plugins over in one step.
 
-## What `npm run setup` changes
-
-- Installs `homebridge` and `homebridge-config-ui-x` globally via `npm`.
-- Registers `hb-service` so Homebridge starts automatically in the background, storing all runtime data in `%USERPROFILE%\.homebridge` (Windows) or `~/.homebridge` (macOS), **outside** this Git checkout.
-- Installs the verified [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) plugin into Homebridge.
-- Sets `"advertiser": "ciao"` and `"bind": ["<selected adapter>"]` inside `.homebridge/config.json` (preserving all existing bridge credentials, accessories and plugin settings) so VPN and virtual adapters do not hijack HomeKit mDNS.
-- On Windows, adds an idempotent inbound Windows Defender Firewall rule (`Homebridge (Node.js)`) restricted strictly to the **Private** network profile for `node.exe`.
-- Does **not** change OS sleep settings, open router ports, store secrets in Git, or contact the Qolsys alarm panel.
-
-## Scope and privacy
-
-The scope with [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) is local security partition control (`Off`, `Home`/Stay, `Away`) and panel RF/wired sensors (door/window/tilt contact sensors, motion/occupancy sensors, water leak, smoke/CO, heat/freeze, glass break, and IQ doorbell sensor events). Panel Z-Wave devices and live camera video are not exposed by `homebridge-qolsys`; see [Cameras in Apple Home](cameras.md) for model-by-model details on `ADC-V723`, `ADC-V722W`, and `ADC-VDB105`.
-
-Only setup code and container templates belong in this repository. Keep panel PIN codes, Control4 Secure Tokens, Homebridge `config.json` / `auth.json` files, backups, `./homebridge-data` and `./scrypted-data` on the home system. Ignore rules are a backstop, not a substitute for reviewing `git status` before committing. Local integration reduces the need for extra cloud polling; it does not remove any existing TELUS cloud service.
+---
 
 ## Troubleshooting
 
-- **"Open Command Prompt as Administrator":** right-click **Command Prompt** (or **Terminal**), choose **Run as administrator**, `cd` into the repository, and rerun `npm run setup`.
-- **"No Response" in Apple Home on Windows:**
-  1. Disconnect any active work VPN (such as Cisco AnyConnect / Secure Client) that blocks local LAN multicast/TCP traffic.
-  2. Confirm your Windows Wi-Fi/Ethernet network profile is set to **Private network** (Settings > Network & internet > Properties) so the Private firewall rule applies.
-  3. In Homebridge UI (**Settings > Network**), confirm **mDNS Advertiser** is **`Ciao`** and your physical home adapter is checked.
-- **`EBADENGINE` warning on Node.js 26:** `homebridge-qolsys@0.5.2` lists Node `20 || 22 || 24` in `engines`. The npm engine warning on Node 26 is non-fatal; if any native module ever has trouble after a Node upgrade, install **Node.js 24 LTS** or run `hb-service rebuild`.
-- **Control4 token expired before Homebridge connected:** the Qolsys panel only keeps the Control4 pairing slot open for about **10 minutes** after enabling it before disabling Control4 and rebooting. `npm run setup` pre-installs `homebridge-qolsys` first so you can paste the Secure Token and save right away.
-- **Useful service commands:** check logs or restart anytime via Homebridge UI (`http://localhost:8581`), or from a terminal with `hb-service logs` and `hb-service restart` (`sudo hb-service restart` on macOS).
+- **Homebridge paired in Apple Home, but the 15 accessories aren't showing:** You scanned the empty main bridge QR code instead of the **Child Bridge** QR code! In `http://localhost:8581`, go to **Plugins** -> click the **wrench icon (`Bridge Settings`)** on **`Homebridge Node Alarm Dot Com`** -> scan **that Child Bridge QR code** in **Apple Home > + > Add Accessory**.
+- **Alarm.com login rejected (`No afg cookie` / invalid credentials) on TELUS:** Primary TELUS emails often use **My TELUS SSO**. Log into `https://www.alarm.com`, go to **Users > Manage Logins > + Add a Login**, create a dedicated secondary login (`Full Control`, using a second email without a `+` sign or a Gmail dot alias), set its standalone Alarm.com password, and use **that exact `Login Name`** in Homebridge. See [pair-qolsys.md](pair-qolsys.md) for 2FA cookie steps.
+- **"Accessory Not Found" on Windows:** Ensure Windows Firewall allows `C:\Program Files\nodejs\node.exe` inbound from `localsubnet` on both `Domain` and `Private` profiles (handled automatically when you click **Yes** on the UAC prompt in `start-windows.ps1`), and disconnect any active corporate VPN.
 
-## Validation
+---
 
-Run `npm test` for unit tests (Node version validation, virtual/VPN adapter filtering, adapter selection, CLI flags, macOS `SUDO_USER` home resolution, and lossless `config.json` `ciao` + `bind` updates) and `npm run check` for a read-only local preflight check.
+## Repository Files & Validation
 
-## Primary references
+- [start-mac.command](start-mac.command) — 1-command automatic setup & auto-start launcher for macOS (MacBook Pro / Mac)
+- [start-windows.ps1](start-windows.ps1) & [start-windows.cmd](start-windows.cmd) — 1-command automatic setup & auto-start launcher for Windows
+- [pair-qolsys.md](pair-qolsys.md) — Step-by-step TELUS (`Alarm.com`) & local Qolsys pairing + Child Bridge QR guide
+- [cameras.md](cameras.md) — Hardware & live-video guide for `ADC-V723`, `ADC-V722W`, and `ADC-VDB105` (`ADCVDB105`)
+- [docker-compose.yml](docker-compose.yml) — Always-on NAS Docker Compose stack (Homebridge + optional Scrypted `cameras` profile)
+- [setup-homebridge.mjs](setup-homebridge.mjs), [setup-lib.mjs](setup-lib.mjs), & [setup.test.mjs](setup.test.mjs) — Node CLI helper & unit tests (`npm test` / `npm run check`)
+
+Only setup scripts and templates belong in this repository. Keep all passwords, `2FA` cookies, PIN codes, Homebridge `config.json` / `auth.json` files, and backups strictly in local runtime folders (`~/.homebridge`, `./homebridge-data`, `./scrypted-data`) outside Git.
+
+## Primary References
 
 - [Homebridge](https://homebridge.io/)
+- [`homebridge-node-alarm-dot-com` on npm](https://www.npmjs.com/package/homebridge-node-alarm-dot-com)
 - [`homebridge-qolsys` on npm (`Homebridge Qolsys Panel`)](https://www.npmjs.com/package/homebridge-qolsys)
-- [`EHylands/homebridge-qolsys` documentation](https://github.com/EHylands/homebridge-qolsys)
-- [Install Homebridge on Windows](https://github.com/homebridge/homebridge/wiki/Install-Homebridge-on-Windows-10)
 - [Install Homebridge on macOS](https://github.com/homebridge/homebridge/wiki/Install-Homebridge-on-macOS)
+- [Install Homebridge on Windows](https://github.com/homebridge/homebridge/wiki/Install-Homebridge-on-Windows-10)
 - [Install Homebridge on Docker (NAS)](https://github.com/homebridge/homebridge/wiki/Install-Homebridge-on-Docker)

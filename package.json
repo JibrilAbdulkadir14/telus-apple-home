@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Set up Homebridge and homebridge-qolsys (no VM) for TELUS Qolsys and Apple Home.",
+  "description": "Automatic macOS, Windows, and NAS Homebridge setup for TELUS SmartHome / Qolsys and Apple Home.",
   "engines": {
     "node": ">=20"
   },
