@@ -60,9 +60,18 @@ What [start-windows.ps1](start-windows.ps1) does automatically:
 
 ## Restarting & Day-to-Day Operation
 
-- **Turning your MacBook or PC off and back on:** You do **not** need to rerun any script. The background service starts Homebridge automatically on boot/login; within ~15–30 seconds of reconnecting to home Wi-Fi, all accessories come back online in Apple Home automatically.
-- **Opening the dashboard anytime:** Visit **`http://localhost:8581`**.
-- **Manual service controls (optional):**
+### MacBook Pro — Just Open Your MacBook and It Runs (`launchd` Verified)
+Once [start-mac.command](start-mac.command) has been run once, Homebridge is registered in macOS at `/Library/LaunchDaemons/com.homebridge.server.plist` with both **`RunAtLoad = true`** and **`KeepAlive = true`**:
+- **Opening the lid (wake from sleep):** You do **nothing**—don't open Terminal and don't open a browser. As soon as your MacBook wakes up and reconnects to your home Wi-Fi (~5–15 seconds), Homebridge reconnects in the background and all 15 TELUS devices come online on your iPhone automatically.
+- **After a full Shut Down / Restart:** Turn your MacBook on and unlock the initial macOS login screen (required on FileVault-encrypted Macs to unlock your SSD). `launchd` immediately starts Homebridge silently in the background, and if Homebridge ever crashes `KeepAlive` restarts it automatically.
+- **While the lid is closed (asleep) or away from home:** Devices in Apple Home simply pause (*"No Response"*) until you open your MacBook on home Wi-Fi again—you never have to re-scan QR codes.
+
+### Windows PC — Automatic Boot / Sign-In Startup
+Once [start-windows.ps1](start-windows.ps1) has been run once, Homebridge starts automatically via the Windows `Homebridge` Service (on boot) or `%APPDATA%\...\Startup\Homebridge-AutoStart.vbs` (on Windows sign-in) with zero scripts to rerun.
+
+### Dashboard & Optional Manual Commands
+- **Open settings anytime:** Visit **`http://localhost:8581`** in Safari, Chrome, or Edge.
+- **Manual service controls (only if ever needed):**
   - macOS Terminal: `sudo hb-service restart` | `sudo hb-service stop` | `sudo hb-service start` | `hb-service logs`
   - Windows (Admin Command Prompt): `hb-service restart` | `hb-service stop` | `hb-service start` | `hb-service logs`
 

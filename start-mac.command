@@ -153,15 +153,17 @@ if [[ "$HAS_ADC" == "0" ]] && [[ -r /dev/tty ]]; then
   fi
 fi
 
+TARGET_USER="${SUDO_USER:-$USER}"
 PLIST="/Library/LaunchDaemons/com.homebridge.server.plist"
 if [[ ! -f "$PLIST" ]]; then
   echo ""
   echo "-> Registering and starting Homebridge background service..."
-  sudo hb-service install -U "$STORAGE_DIR" </dev/tty
+  sudo env "PATH=$PATH" hb-service install --user "$TARGET_USER" -U "$STORAGE_DIR" </dev/tty
 else
   echo ""
   echo "-> Restarting Homebridge background service..."
-  sudo hb-service restart -U "$STORAGE_DIR" </dev/tty || sudo hb-service start -U "$STORAGE_DIR" </dev/tty
+  sudo env "PATH=$PATH" hb-service restart --user "$TARGET_USER" -U "$STORAGE_DIR" </dev/tty || \
+    sudo env "PATH=$PATH" hb-service start --user "$TARGET_USER" -U "$STORAGE_DIR" </dev/tty
 fi
 
 echo "-> Waiting for Homebridge UI on http://localhost:8581 ..."
