@@ -2,35 +2,24 @@
 
 Use [Homebridge](https://homebridge.io/) and [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) to bring a TELUS Qolsys IQ security panel and its sensors into Apple Home over your local network—**with no VirtualBox or VM required** on Windows or macOS, and a ready-to-run Docker Compose setup for moving to an always-on NAS later.
 
-## Start on Windows (no VM)
+## Start on Windows (Zero Manual Downloads — Auto-Starts on Boot)
 
-Use a Windows 10/11 PC connected to the same home Wi-Fi or Ethernet network as your Qolsys panel.
+Open **PowerShell** (Start -> type `PowerShell`) on a Windows 10/11 PC connected to your home Wi-Fi/Ethernet and paste this **single command**:
 
-1. Make sure **Git** and **Node.js 20+** (Node.js **22 LTS** or **24 LTS** recommended) are installed. Check with `git --version` and `node --version`; install from [Git](https://git-scm.com/downloads/win) and [Node.js](https://nodejs.org/en/download) if needed.
+```powershell
+irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-windows.ps1 | iex
+```
 
-2. Clone this repository in a regular Command Prompt (optional: run `npm run check` first to preview detected network interfaces without changing anything):
+*(Or clone the repository and double-click [start-windows.cmd](start-windows.cmd).)*
 
-   ```bat
-   cd /d "%USERPROFILE%"
-   git clone https://github.com/JibrilAbdulkadir14/telus-apple-home.git
-   cd telus-apple-home
-   npm run check
-   ```
+What [start-windows.ps1](start-windows.ps1) does automatically on its own:
+1. Installs **Node.js LTS** via `winget` if Node 20+ is not already installed.
+2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, and **`homebridge-qolsys`**.
+3. Prompts in PowerShell for your **TELUS / Alarm.com Login Name** and **Password**, binds your active home Wi-Fi/Ethernet adapter with **`Ciao` mDNS**, and configures the **TELUS Security Child Bridge**.
+4. Prompts once via Windows UAC to register the **`Homebridge` Windows Service** (starts automatically on every Windows boot) and allow `node.exe` from your local subnet (`remoteip=localsubnet`). If Administrator access is unavailable, it automatically falls back to a silent **Windows Startup folder** launcher (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) so Homebridge still starts automatically whenever you sign in.
+5. Opens **`http://localhost:8581`** automatically in your browser!
 
-   No `npm install` is needed in this repository: the setup script uses Node.js built-in modules only.
-
-3. Open **Command Prompt as Administrator** (needed once so Windows can register the `Homebridge` background service and Private-network firewall rule), then run setup:
-
-   ```bat
-   cd /d "%USERPROFILE%\telus-apple-home"
-   npm run setup
-   ```
-
-   Select the physical Wi-Fi or Ethernet adapter connected to your Qolsys panel's network (or pass `npm run setup -- --adapter 1` / `--adapter "Wi-Fi"`).
-
-4. Open [Homebridge UI](http://localhost:8581) in your browser and create your local Homebridge administrator account.
-
-5. Follow [Pair Qolsys and Apple Home](pair-qolsys.md) (and see [Cameras in Apple Home](cameras.md) for `ADC-V723`, `ADC-V722W`, and `ADC-VDB105`).
+> **Important:** Only leave **one** computer (either your MacBook Pro, your Windows PC, or your future NAS) actively running the same TELUS / Alarm.com login at a time so two servers do not compete for the same session or duplicate accessories in Apple Home.
 
 ## Start on macOS (MacBook Pro / Mac — Zero Manual Downloads)
 

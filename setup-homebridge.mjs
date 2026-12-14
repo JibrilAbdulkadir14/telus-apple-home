@@ -61,14 +61,15 @@ function ensureWindowsFirewallRule() {
     });
     console.log('Windows Firewall rule for Homebridge (Private network) is already present.');
   } catch {
-    console.log('Adding Private-network Windows Firewall rule for Homebridge (node.exe)...');
+    console.log('Adding local-subnet Windows Firewall rule for Homebridge (node.exe)...');
     execFileSync('netsh.exe', [
       'advfirewall', 'firewall', 'add', 'rule',
       `name=${FIREWALL_RULE_NAME}`,
       'dir=in',
       'action=allow',
       `program=${process.execPath}`,
-      'profile=private',
+      'remoteip=localsubnet',
+      'profile=domain,private',
       'enable=yes'
     ], { stdio: 'inherit', windowsHide: true });
   }
