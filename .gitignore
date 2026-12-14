@@ -4,6 +4,8 @@ node_modules/
 .env.*
 .homebridge/
 homebridge-data/
+scrypted-data/
+.scrypted/
 accessories/
 persist/
 backups/

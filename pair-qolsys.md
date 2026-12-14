@@ -66,7 +66,7 @@ Configuring `homebridge-qolsys` and verifying your zones **before** enrolling th
 
 ## Z-Wave devices and cameras are separate milestones
 
-Because `homebridge-qolsys` uses the panel's local Control4 security interface, it exposes partitions and RF/wired security sensors (door/window/tilt, motion, water, heat/freeze, smoke/CO, glass break, and IQ doorbell sensor events), not panel Z-Wave devices or live camera video streams. Live HomeKit video requires verifying a local stream for each camera model and configuring a separate camera plugin or Scrypted in accessory mode.
+Because `homebridge-qolsys` uses the panel's local Control4 security interface, it exposes partitions and RF/wired security sensors (door/window/tilt, motion, water, heat/freeze, smoke/CO, glass break, and IQ doorbell sensor events), not panel Z-Wave devices or live camera video streams. See [Cameras in Apple Home](cameras.md) for exact compatibility and Scrypted setup notes for **`ADC-V723`**, **`ADC-V722W`**, and **`ADC-VDB105` (`ADCVDB105`)**.
 
 ## Sources
 

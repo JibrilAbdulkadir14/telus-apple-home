@@ -14,3 +14,20 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Optional: start Homebridge + Scrypted together with `docker compose --profile cameras up -d`
+  scrypted:
+    profiles: ["cameras"]
+    image: ghcr.io/koush/scrypted:latest
+    container_name: scrypted-telus
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TZ: ${TZ:-America/Edmonton}
+    volumes:
+      - ./scrypted-data:/server/volume
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

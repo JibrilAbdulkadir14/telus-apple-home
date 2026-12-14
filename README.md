@@ -30,7 +30,7 @@ Use a Windows 10/11 PC connected to the same home Wi-Fi or Ethernet network as y
 
 4. Open [Homebridge UI](http://localhost:8581) in your browser and create your local Homebridge administrator account.
 
-5. Follow [Pair Qolsys and Apple Home](pair-qolsys.md).
+5. Follow [Pair Qolsys and Apple Home](pair-qolsys.md) (and see [Cameras in Apple Home](cameras.md) for `ADC-V723`, `ADC-V722W`, and `ADC-VDB105`).
 
 ## Start on macOS (MacBook Pro / Mac, no VM)
 
@@ -73,9 +73,9 @@ While testing on a Windows PC or MacBook Pro, bridged accessories are available 
 
 ## Scope and privacy
 
-The scope with [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) is local security partition control (`Off`, `Home`/Stay, `Away`) and panel RF/wired sensors (door/window/tilt contact sensors, motion/occupancy sensors, water leak, smoke/CO, heat/freeze, glass break, and IQ doorbell sensor events). Panel Z-Wave devices and live camera video are not exposed by `homebridge-qolsys` and require separate integrations.
+The scope with [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) is local security partition control (`Off`, `Home`/Stay, `Away`) and panel RF/wired sensors (door/window/tilt contact sensors, motion/occupancy sensors, water leak, smoke/CO, heat/freeze, glass break, and IQ doorbell sensor events). Panel Z-Wave devices and live camera video are not exposed by `homebridge-qolsys`; see [Cameras in Apple Home](cameras.md) for model-by-model details on `ADC-V723`, `ADC-V722W`, and `ADC-VDB105`.
 
-Only setup code and container templates belong in this repository. Keep panel PIN codes, Control4 Secure Tokens, Homebridge `config.json` / `auth.json` files, backups and `./homebridge-data` on the home system. Ignore rules are a backstop, not a substitute for reviewing `git status` before committing. Local integration reduces the need for extra cloud polling; it does not remove any existing TELUS cloud service.
+Only setup code and container templates belong in this repository. Keep panel PIN codes, Control4 Secure Tokens, Homebridge `config.json` / `auth.json` files, backups, `./homebridge-data` and `./scrypted-data` on the home system. Ignore rules are a backstop, not a substitute for reviewing `git status` before committing. Local integration reduces the need for extra cloud polling; it does not remove any existing TELUS cloud service.
 
 ## Troubleshooting
 

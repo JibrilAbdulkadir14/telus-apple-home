@@ -1,0 +1,63 @@
+# TELUS / Alarm.com Cameras in Apple Home
+
+Neither [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) nor Home Assistant receives live video from the Qolsys IQ panel, and TELUS cameras run **locked Alarm.com firmware** that disables standard unauthenticated local `RTSP` / `ONVIF` streams.
+
+This guide documents the exact status and options for the three TELUS camera models in this home setup: **`ADC-V723`**, **`ADC-V722W`**, and **`ADC-VDB105` (`ADCVDB105`)**.
+
+## Hardware compatibility summary
+
+| Model | Device type | Open local RTSP / ONVIF | Cloud WebRTC bridge to Apple Home | Doorbell / motion sensor events | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`ADC-V723`** | 1080p HDR Outdoor Wi-Fi Camera | Locked by firmware | Possible via Alarm.com WebRTC bridge + Scrypted | Motion via Alarm.com cloud only | Best candidate of the three; uses Alarm.com's newer WebRTC (Janus) pipeline. |
+| **`ADC-V722W`** | 1080p Outdoor Wi-Fi Camera | Locked by firmware | Possible via Alarm.com WebRTC bridge + Scrypted (slower start) | Motion via Alarm.com cloud only | Older generation hardware; completely cloud-dependent (`rtsp://` is closed locally). |
+| **`ADC-VDB105`** (`ADCVDB105`) | SkyBell HD / Slim Line Video Doorbell | Locked by firmware | **Not supported** (live video restricted to mobile app) | Button/zone trigger only (if enrolled as a Qolsys doorbell zone) | Alarm.com restricts SkyBell `VDB105` live feeds to the official mobile app; third-party WebRTC/RTSP streaming is blocked. |
+
+---
+
+## Option 1: Bridge `ADC-V723` and `ADC-V722W` into Apple Home
+
+Because `ADC-V723` and `ADC-V722W` do not expose an open `rtsp://<camera-ip>:554/...` stream on the LAN, bringing them into Apple Home requires two pieces running alongside Homebridge:
+
+1. **An Alarm.com WebRTC-to-RTSP bridge** (such as the community [`Omar-L/adc-video-bridge`](https://github.com/Omar-L/adc-video-bridge) container), which logs into your active TELUS / Alarm.com video account, negotiates the WebRTC/Janus session, and restreams each camera locally as `rtsp://127.0.0.1:8554/<camera>`.
+2. **[Scrypted](https://www.scrypted.app/)** (recommended over `homebridge-camera-ffmpeg` for low latency and Apple **HomeKit Secure Video**):
+   - Install the **RTSP Camera** plugin and **HomeKit** plugin inside Scrypted.
+   - Add each local restream URL from step 1 as an RTSP camera in Scrypted.
+   - Pair each camera to Apple Home in **standalone accessory mode** (scan each camera's QR code in **Home > + > Add Accessory**).
+
+### Important limitations of bridging TELUS cameras
+
+- **Requires an active TELUS SmartHome Video plan** and internet connection (streams authenticate through Alarm.com's backend even on home Wi-Fi).
+- **Unofficial API:** Alarm.com portal or MFA changes can temporarily break community WebRTC bridges until updated, and rapid failed login attempts will rate-limit your TELUS account.
+- **Concurrent stream limits:** Alarm.com caps simultaneous live WebRTC sessions, so avoid leaving continuous 24/7 NVR recording enabled against bridged cloud feeds—use on-demand live view instead.
+- **`ADC-VDB105` doorbell video will not load:** SkyBell `VDB105` hardware does not support Alarm.com's web/WebRTC stream endpoint. Keep `ShowDoorbell: true` in `homebridge-qolsys` if your panel exposes a doorbell zone trigger, or see Option 2 below for live doorbell video.
+
+---
+
+## Option 2: Reliable local-first cameras for Apple Home & NAS
+
+If `ADC-VDB105` front-door video or zero-cloud reliability is a priority—especially once moving to a 24/7 NAS—keep **Homebridge (`homebridge-qolsys`)** handling your TELUS alarm partition and door/window/motion sensors, and pair open-stream or native HomeKit cameras separately:
+
+- **Open local RTSP/ONVIF cameras + Scrypted** (e.g., **Reolink Video Doorbell Wi-Fi/PoE**, **Tapo**, **Amcrest**, or **UniFi**):
+  - Stream 100% locally over your LAN in under a second with **HomeKit Secure Video** (iCloud clip history, person/package detection, and Apple TV doorbell Picture-in-Picture pop-ups).
+  - Record 24/7 directly to your NAS hard drives with no monthly cloud fee or portal lockouts.
+- **Native HomeKit Secure Video cameras** (e.g., **Aqara Video Doorbell G4** or **Eve Outdoor Cam**):
+  - Scan straight into Apple Home with no bridge required at all.
+
+---
+
+## Running Scrypted alongside Homebridge
+
+- **Windows or MacBook Pro:** follow the official [Scrypted installation guide](https://docs.scrypted.app/installation.html) (desktop/CLI installer) alongside your native Homebridge service.
+- **NAS Docker ([docker-compose.yml](docker-compose.yml)):** this repository includes an optional `cameras` Docker Compose profile for Scrypted (`https://<NAS-IPv4>:10443`), keeping all camera credentials and tokens in `./scrypted-data` outside Git:
+
+  ```sh
+  docker compose --profile cameras up -d
+  ```
+
+Keep all TELUS/Alarm.com credentials, MFA tokens, RTSP URLs and camera recordings inside local runtime folders (`./scrypted-data`, `~/.scrypted`, `~/.homebridge`)—never in this repository.
+
+## Sources
+
+- [Scrypted documentation & HomeKit Secure Video guide](https://docs.scrypted.app/)
+- [`Omar-L/adc-video-bridge` (community Alarm.com WebRTC-to-RTSP bridge)](https://github.com/Omar-L/adc-video-bridge)
+- [`homebridge-qolsys` supported zones and doorbell sensor option](https://www.npmjs.com/package/homebridge-qolsys)
