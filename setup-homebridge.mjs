@@ -70,7 +70,7 @@ function ensureWindowsFirewallRule() {
       'action=allow',
       `program=${process.execPath}`,
       'remoteip=localsubnet',
-      'profile=domain,private',
+      'profile=any',
       'enable=yes'
     ], { stdio: 'inherit', windowsHide: true });
   }

@@ -146,3 +146,536 @@ export function mergeStartupOptions(existing, { globalModules, useSystemCa = fal
     env
   };
 }
+
+export const TELUS_PATCH_MARKER = '// TELUS-APPLE-HOME-PATCH-V1';
+
+export const PATCHED_CAMERA_HANDLER_JS = `${TELUS_PATCH_MARKER}
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CameraHandler = void 0;
+const node_alarm_dot_com_1 = require("node-alarm-dot-com");
+const BaseHandler_1 = require("./BaseHandler");
+const MOTION_HOLD_MS = 15000;
+class CameraHandler extends BaseHandler_1.BaseHandler {
+    motionTimers = new Map();
+    constructor(ctx) {
+        super(ctx);
+    }
+    add(camera) {
+        const { api, log, ignoredDevices } = this.ctx;
+        const hap = api.hap;
+        const id = camera.id;
+        const model = camera.attributes.deviceModel;
+        const name = camera.attributes.description;
+        const isDoorbell = Boolean(camera.attributes.isDoorbellCamera);
+        const accessory = this.createAccessory(id, name);
+        accessory.context = {
+            accID: id,
+            name: name,
+            model: model,
+            motionDetected: false,
+            motionActiveUntil: 0,
+            isDoorbell: isDoorbell,
+            cameraType: 'default'
+        };
+        if (!ignoredDevices.includes(id)) {
+            log.info(\`Adding \${model} "\${name}" (id=\${id}, uuid=\${accessory.UUID})\`);
+            if (isDoorbell) {
+                this.ctx.addAccessory(accessory, hap.Service.Doorbell, model);
+                if (!accessory.getService(hap.Service.MotionSensor)) {
+                    accessory.addService(hap.Service.MotionSensor);
+                }
+            }
+            else {
+                this.ctx.addAccessory(accessory, hap.Service.MotionSensor, model);
+            }
+            this.setup(accessory);
+            this.stat(accessory, camera);
+        }
+    }
+    setup(accessory) {
+        const { api, log } = this.ctx;
+        const hap = api.hap;
+        const model = accessory.context.model;
+        accessory.context.motionDetected = Boolean(accessory.context.motionDetected);
+        accessory.context.motionActiveUntil = Number(accessory.context.motionActiveUntil) || 0;
+        this.setAccessoryInfo(accessory, model);
+        this.registerIdentify(accessory);
+        if (accessory.context.isDoorbell) {
+            const doorbellService = accessory.getService(hap.Service.Doorbell);
+            if (doorbellService !== undefined) {
+                doorbellService.setPrimaryService(true);
+                doorbellService
+                    .getCharacteristic(hap.Characteristic.ProgrammableSwitchEvent)
+                    .removeAllListeners('get')
+                    .on('get', (callback) => callback(null, null));
+            }
+        }
+        let motionService = accessory.getService(hap.Service.MotionSensor);
+        if (motionService === undefined) {
+            motionService = accessory.addService(hap.Service.MotionSensor);
+        }
+        motionService
+            .getCharacteristic(hap.Characteristic.MotionDetected)
+            .removeAllListeners('get')
+            .on('get', (callback) => callback(null, Boolean(accessory.context.motionDetected)));
+    }
+    reconcileDoorbell(accessory, camera) {
+        const { api } = this.ctx;
+        const hap = api.hap;
+        const isDoorbell = Boolean(camera.attributes.isDoorbellCamera);
+        if (accessory.context.isDoorbell === isDoorbell) {
+            return;
+        }
+        accessory.context.isDoorbell = isDoorbell;
+        if (isDoorbell) {
+            if (accessory.getService(hap.Service.Doorbell) === undefined) {
+                accessory.addService(hap.Service.Doorbell);
+            }
+        }
+        else {
+            const doorbellService = accessory.getService(hap.Service.Doorbell);
+            if (doorbellService !== undefined) {
+                accessory.removeService(doorbellService);
+            }
+        }
+        this.setup(accessory);
+    }
+    stat(accessory, camera) {
+        this.reconcileDoorbell(accessory, camera);
+        const { api, log } = this.ctx;
+        const hap = api.hap;
+        const id = accessory.context.accID;
+        const name = accessory.context.name;
+        log.debug(\`Polling camera \${name} (\${id})\`);
+        if (accessory.context.motionDetected && Date.now() >= (accessory.context.motionActiveUntil || 0)) {
+            accessory.context.motionDetected = false;
+            const motionService = accessory.getService(hap.Service.MotionSensor);
+            motionService?.getCharacteristic(hap.Characteristic.MotionDetected).updateValue(false);
+        }
+    }
+    triggerMotionPulse(accessory, eventType) {
+        const { api, log } = this.ctx;
+        const hap = api.hap;
+        const id = accessory.context.accID;
+        const name = accessory.context.name;
+        const notify = log.logger ? log.logger.info.bind(log.logger) : log.warn.bind(log);
+        notify(\`Camera motion/activity detected for "\${name}" (\${id}, eventType=\${eventType})\`);
+        accessory.context.motionDetected = true;
+        accessory.context.motionActiveUntil = Date.now() + MOTION_HOLD_MS;
+        const motionService = accessory.getService(hap.Service.MotionSensor);
+        motionService?.getCharacteristic(hap.Characteristic.MotionDetected).updateValue(true);
+        const prev = this.motionTimers.get(accessory.UUID);
+        if (prev) clearTimeout(prev);
+        const timer = setTimeout(() => {
+            this.motionTimers.delete(accessory.UUID);
+            accessory.context.motionDetected = false;
+            accessory.context.motionActiveUntil = 0;
+            motionService?.getCharacteristic(hap.Characteristic.MotionDetected).updateValue(false);
+        }, MOTION_HOLD_MS);
+        if (typeof timer.unref === 'function') timer.unref();
+        this.motionTimers.set(accessory.UUID, timer);
+    }
+    statFromWebSocket(accessory, eventType) {
+        const { api, log } = this.ctx;
+        const hap = api.hap;
+        const id = accessory.context.accID;
+        const name = accessory.context.name;
+        if (eventType === node_alarm_dot_com_1.WebSocketEventTypes.VideoCameraTriggered && accessory.context.isDoorbell) {
+            const notify = log.logger ? log.logger.info.bind(log.logger) : log.warn.bind(log);
+            notify(\`Doorbell ring detected for "\${name}" (\${id})\`);
+            const doorbellService = accessory.getService(hap.Service.Doorbell);
+            doorbellService
+                ?.getCharacteristic(hap.Characteristic.ProgrammableSwitchEvent)
+                .updateValue(hap.Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS);
+            this.triggerMotionPulse(accessory, eventType);
+            return true;
+        }
+        this.triggerMotionPulse(accessory, eventType);
+        return true;
+    }
+}
+exports.CameraHandler = CameraHandler;
+`;
+
+export const PATCHED_THERMOSTAT_HANDLER_JS = `${TELUS_PATCH_MARKER}
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.ThermostatHandler = void 0;
+const node_alarm_dot_com_1 = require("node-alarm-dot-com");
+const States_1 = require("node-alarm-dot-com/dist/_models/States");
+const BaseHandler_1 = require("./BaseHandler");
+class ThermostatHandler extends BaseHandler_1.BaseHandler {
+    constructor(ctx) {
+        super(ctx);
+    }
+    add(thermostat) {
+        const { api, log, ignoredDevices, tempDisplayUnitSetting } = this.ctx;
+        const hap = api.hap;
+        const id = thermostat.id;
+        const model = 'Thermostat';
+        const name = thermostat.attributes.description;
+        const accessory = this.createAccessory(id, name);
+        const shouldConvertToC = tempDisplayUnitSetting === hap.Characteristic.TemperatureDisplayUnits.FAHRENHEIT;
+        const currentTemperature = clampCurrentTempC(toValidCelsius(thermostat.attributes.ambientTemp, shouldConvertToC, 21));
+        const rawSetpointInF = Number(thermostat.attributes.desiredHeatSetpoint) > 45 || Number(thermostat.attributes.desiredCoolSetpoint) > 45;
+        accessory.context = {
+            accID: id,
+            name: name,
+            thermostatType: model,
+            state: getThermostatCurrentState(thermostat.attributes.state, hap, thermostat.attributes.inferredState),
+            desiredState: getThermostatTargetState(thermostat.attributes.desiredState, hap),
+            currentTemperature: currentTemperature,
+            targetTemperature: getThermostatTargetTemperature(thermostat, shouldConvertToC),
+            rawSetpointInF: rawSetpointInF,
+            supportsHumidity: thermostat.attributes.supportsHumidity,
+            humidityLevel: thermostat.attributes.humidityLevel ?? 0
+        };
+        if (!ignoredDevices.includes(id)) {
+            log.info(\`Adding \${model} "\${name}" (id=\${id}, uuid=\${accessory.UUID}) (current temp: \${currentTemperature})\`);
+            this.ctx.addAccessory(accessory, hap.Service.Thermostat, model);
+            this.setup(accessory);
+            this.stat(accessory, thermostat);
+        }
+    }
+    setup(accessory) {
+        const { api, log } = this.ctx;
+        const hap = api.hap;
+        const id = accessory.context.accID;
+        const model = accessory.context.thermostatType;
+        if (!hap.Characteristic.TargetTemperature && log.logLevel > 1) {
+            log.error(\`Unrecognized thermostat \${id}\`);
+            return;
+        }
+        if (Number(accessory.context.targetTemperature) > 45) {
+            accessory.context.rawSetpointInF = true;
+        }
+        accessory.context.currentTemperature = clampCurrentTempC(toValidCelsius(accessory.context.currentTemperature, false, 21));
+        accessory.context.targetTemperature = clampTargetTempC(toValidCelsius(accessory.context.targetTemperature, false, 21));
+        this.setAccessoryInfo(accessory, model);
+        this.registerIdentify(accessory);
+        const service = accessory.getService(hap.Service.Thermostat);
+        if (service === undefined) {
+            log.error(\`Trouble getting HomeKit accessory information for \${id}\`);
+            return;
+        }
+        service.getCharacteristic(hap.Characteristic.CurrentTemperature).updateValue(accessory.context.currentTemperature);
+        service.getCharacteristic(hap.Characteristic.TargetTemperature).updateValue(accessory.context.targetTemperature);
+        service
+            .getCharacteristic(hap.Characteristic.CurrentHeatingCoolingState)
+            .removeAllListeners('get')
+            .on('get', (callback) => callback(null, accessory.context.state));
+        service
+            .getCharacteristic(hap.Characteristic.TargetHeatingCoolingState)
+            .removeAllListeners('get')
+            .removeAllListeners('set')
+            .on('get', (callback) => callback(null, accessory.context.desiredState))
+            .on('set', (value, callback) => this.changeThermostatState(accessory, value, callback));
+        service
+            .getCharacteristic(hap.Characteristic.CurrentTemperature)
+            .removeAllListeners('get')
+            .on('get', (callback) => callback(null, accessory.context.currentTemperature));
+        service
+            .getCharacteristic(hap.Characteristic.TargetTemperature)
+            .removeAllListeners('get')
+            .removeAllListeners('set')
+            .on('get', (callback) => callback(null, accessory.context.targetTemperature))
+            .on('set', (value, callback) => this.changeThermostatTargetTemperature(accessory, value, callback));
+        if (accessory.context.supportsHumidity) {
+            service
+                .getCharacteristic(hap.Characteristic.CurrentRelativeHumidity)
+                .removeAllListeners('get')
+                .on('get', (callback) => callback(null, accessory.context.humidityLevel));
+        }
+    }
+    stat(accessory, thermostat) {
+        const { api, log, tempDisplayUnitSetting } = this.ctx;
+        const hap = api.hap;
+        const id = accessory.context.accID;
+        const name = accessory.context.name;
+        const shouldConvertToC = tempDisplayUnitSetting === hap.Characteristic.TemperatureDisplayUnits.FAHRENHEIT;
+        if (Number(thermostat.attributes.desiredHeatSetpoint) > 45 || Number(thermostat.attributes.desiredCoolSetpoint) > 45) {
+            accessory.context.rawSetpointInF = true;
+        }
+        const currentTemperature = clampCurrentTempC(toValidCelsius(thermostat.attributes.ambientTemp, shouldConvertToC, accessory.context.currentTemperature ?? 21));
+        const targetTemperature = getThermostatTargetTemperature(thermostat, shouldConvertToC);
+        const currentState = getThermostatCurrentState(thermostat.attributes.state, hap, thermostat.attributes.inferredState);
+        const targetState = getThermostatTargetState(thermostat.attributes.desiredState, hap);
+        const humidityLevel = thermostat.attributes.humidityLevel;
+        const thermostatService = accessory.getService(hap.Service.Thermostat);
+        if (thermostatService === undefined) {
+            log.error(\`Thermostat service was undefined when attempting to stat thermostat state for device id \${id}\`);
+            return;
+        }
+        if (currentTemperature !== accessory.context.currentTemperature) {
+            accessory.context.currentTemperature = currentTemperature;
+            thermostatService.getCharacteristic(hap.Characteristic.CurrentTemperature).updateValue(currentTemperature);
+        }
+        if (targetTemperature && targetTemperature !== accessory.context.targetTemperature) {
+            accessory.context.targetTemperature = targetTemperature;
+            thermostatService.getCharacteristic(hap.Characteristic.TargetTemperature).updateValue(targetTemperature);
+        }
+        if (currentState !== accessory.context.state) {
+            accessory.context.state = currentState;
+            thermostatService.getCharacteristic(hap.Characteristic.CurrentHeatingCoolingState).updateValue(currentState);
+        }
+        if (targetState !== accessory.context.desiredState) {
+            accessory.context.desiredState = targetState;
+            thermostatService.getCharacteristic(hap.Characteristic.TargetHeatingCoolingState).updateValue(targetState);
+        }
+        if (accessory.context.supportsHumidity && humidityLevel !== undefined && humidityLevel !== accessory.context.humidityLevel) {
+            accessory.context.humidityLevel = humidityLevel;
+            thermostatService.getCharacteristic(hap.Characteristic.CurrentRelativeHumidity).updateValue(humidityLevel);
+        }
+    }
+    async changeThermostatState(accessory, value, callback) {
+        const { api, log } = this.ctx;
+        const hap = api.hap;
+        const id = accessory.context.accID;
+        let newState;
+        switch (value) {
+            case hap.Characteristic.TargetHeatingCoolingState.HEAT:
+                newState = States_1.THERMOSTAT_STATES.HEATING;
+                break;
+            case hap.Characteristic.TargetHeatingCoolingState.COOL:
+                newState = States_1.THERMOSTAT_STATES.COOLING;
+                break;
+            case hap.Characteristic.TargetHeatingCoolingState.AUTO:
+                newState = States_1.THERMOSTAT_STATES.AUTO;
+                break;
+            case hap.Characteristic.TargetHeatingCoolingState.OFF:
+                newState = States_1.THERMOSTAT_STATES.OFF;
+                break;
+            default:
+                return callback(new Error(\`Unsupported thermostat target state \${value}\`));
+        }
+        accessory.context.desiredState = value;
+        await this.ctx
+            .loginSession()
+            .then((res) => (0, node_alarm_dot_com_1.setThermostatState)(id, newState, res))
+            .then((res) => res.data)
+            .then((thermostat) => this.stat(accessory, thermostat))
+            .then(() => callback())
+            .catch((err) => {
+            log.error(\`Error: Failed to change thermostat state: \${err.stack}\`);
+            this.ctx.refreshDevices();
+            callback(err);
+        });
+    }
+    async changeThermostatTargetTemperature(accessory, value, callback) {
+        const { api, log, tempDisplayUnitSetting } = this.ctx;
+        const hap = api.hap;
+        const id = accessory.context.accID;
+        const clampedC = clampTargetTempC(value);
+        let method;
+        switch (accessory.context.desiredState) {
+            case hap.Characteristic.TargetHeatingCoolingState.HEAT:
+                method = node_alarm_dot_com_1.setThermostatTargetHeatTemperature;
+                break;
+            case hap.Characteristic.TargetHeatingCoolingState.COOL:
+                method = node_alarm_dot_com_1.setThermostatTargetCoolTemperature;
+                break;
+            case hap.Characteristic.TargetHeatingCoolingState.AUTO:
+                if (accessory.context.state === hap.Characteristic.CurrentHeatingCoolingState.COOL) {
+                    method = node_alarm_dot_com_1.setThermostatTargetCoolTemperature;
+                }
+                else if (accessory.context.state === hap.Characteristic.CurrentHeatingCoolingState.HEAT) {
+                    method = node_alarm_dot_com_1.setThermostatTargetHeatTemperature;
+                }
+                else {
+                    method = (accessory.context.currentTemperature ?? 21) <= clampedC
+                        ? node_alarm_dot_com_1.setThermostatTargetHeatTemperature
+                        : node_alarm_dot_com_1.setThermostatTargetCoolTemperature;
+                }
+                break;
+            default:
+                accessory.context.targetTemperature = clampedC;
+                return callback();
+        }
+        accessory.context.targetTemperature = clampedC;
+        const sendInF = tempDisplayUnitSetting === hap.Characteristic.TemperatureDisplayUnits.FAHRENHEIT || accessory.context.rawSetpointInF !== false;
+        const apiTemp = sendInF ? convertCtoF(clampedC) : clampedC;
+        await this.ctx
+            .loginSession()
+            .then((res) => method(id, apiTemp, res))
+            .then((res) => res.data)
+            .then((thermostat) => this.stat(accessory, thermostat))
+            .then(() => callback())
+            .catch((err) => {
+            log.error(\`Error: Failed to change thermostat temp: \${err.stack}\`);
+            this.ctx.refreshDevices();
+            callback(err);
+        });
+    }
+    statFromWebSocket(accessory, event) {
+        const { api } = this.ctx;
+        const hap = api.hap;
+        const shouldConvertToC = this.ctx.tempDisplayUnitSetting === hap.Characteristic.TemperatureDisplayUnits.FAHRENHEIT;
+        const service = accessory.getService(hap.Service.Thermostat);
+        if (!service) return false;
+        switch (event.EventType) {
+            case node_alarm_dot_com_1.WebSocketEventTypes.ThermostatModeChanged: {
+                const targetState = event.EventValue;
+                if (targetState !== accessory.context.desiredState) {
+                    accessory.context.desiredState = targetState;
+                    service.getCharacteristic(hap.Characteristic.TargetHeatingCoolingState).updateValue(targetState);
+                }
+                if (targetState !== hap.Characteristic.TargetHeatingCoolingState.AUTO && targetState !== accessory.context.state) {
+                    accessory.context.state = targetState;
+                    service.getCharacteristic(hap.Characteristic.CurrentHeatingCoolingState).updateValue(targetState);
+                }
+                return true;
+            }
+            case node_alarm_dot_com_1.WebSocketEventTypes.ThermostatSetPointChanged: {
+                if (Number(event.EventValue) > 45) accessory.context.rawSetpointInF = true;
+                const temp = clampTargetTempC(toValidCelsius(event.EventValue, shouldConvertToC, accessory.context.targetTemperature ?? 21));
+                if (temp !== accessory.context.targetTemperature) {
+                    accessory.context.targetTemperature = temp;
+                    service.getCharacteristic(hap.Characteristic.TargetTemperature).updateValue(temp);
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+}
+exports.ThermostatHandler = ThermostatHandler;
+function getThermostatCurrentState(state, hap, inferredState) {
+    const effective = state === States_1.THERMOSTAT_STATES.AUTO && inferredState !== undefined && inferredState !== States_1.THERMOSTAT_STATES.AUTO
+        ? inferredState
+        : state;
+    switch (effective) {
+        case States_1.THERMOSTAT_STATES.HEATING:
+            return hap.Characteristic.CurrentHeatingCoolingState.HEAT;
+        case States_1.THERMOSTAT_STATES.COOLING:
+            return hap.Characteristic.CurrentHeatingCoolingState.COOL;
+        default:
+            return hap.Characteristic.CurrentHeatingCoolingState.OFF;
+    }
+}
+function getThermostatTargetState(state, hap) {
+    switch (state) {
+        case States_1.THERMOSTAT_STATES.HEATING:
+            return hap.Characteristic.TargetHeatingCoolingState.HEAT;
+        case States_1.THERMOSTAT_STATES.COOLING:
+            return hap.Characteristic.TargetHeatingCoolingState.COOL;
+        case States_1.THERMOSTAT_STATES.AUTO:
+            return hap.Characteristic.TargetHeatingCoolingState.AUTO;
+        default:
+            return hap.Characteristic.TargetHeatingCoolingState.OFF;
+    }
+}
+function getThermostatTargetTemperature(thermostat, convertToC) {
+    let value;
+    switch (thermostat.attributes.desiredState) {
+        case States_1.THERMOSTAT_STATES.HEATING:
+            value = thermostat.attributes.desiredHeatSetpoint;
+            break;
+        case States_1.THERMOSTAT_STATES.COOLING:
+            value = thermostat.attributes.desiredCoolSetpoint;
+            break;
+        default:
+            value = thermostat.attributes.inferredState === States_1.THERMOSTAT_STATES.HEATING
+                ? thermostat.attributes.desiredHeatSetpoint
+                : (thermostat.attributes.desiredCoolSetpoint ?? thermostat.attributes.desiredHeatSetpoint);
+            break;
+    }
+    return clampTargetTempC(toValidCelsius(value, convertToC, 21));
+}
+function convertFtoC(f) {
+    return Math.round((((f - 32) * 5) / 9) * 2) / 2;
+}
+function convertCtoF(c) {
+    return Math.round((c * 9) / 5 + 32);
+}
+function toValidCelsius(raw, forceConvert, fallback = 21) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    const c = (forceConvert || n > 45) ? convertFtoC(n) : n;
+    return Math.round(c * 2) / 2;
+}
+function clampTargetTempC(c) {
+    const n = Number(c);
+    if (!Number.isFinite(n)) return 21;
+    return Math.min(38, Math.max(10, Math.round(n * 2) / 2));
+}
+function clampCurrentTempC(c) {
+    const n = Number(c);
+    if (!Number.isFinite(n)) return 21;
+    return Math.min(100, Math.max(-40, Math.round(n * 2) / 2));
+}
+`;
+
+export function transformAdcIndexJs(source) {
+  if (source.startsWith(TELUS_PATCH_MARKER)) return source;
+  let next = source;
+  next = next.replace(
+    'const client = new WebSocket(wsUrl);',
+    `let WsImpl = globalThis.WebSocket;
+            for (const cand of [
+                path_1.default.resolve(__dirname, '../../homebridge-config-ui-x/node_modules/ws'),
+                path_1.default.resolve(__dirname, '../../homebridge-qolsys/node_modules/ws'),
+                'ws'
+            ]) {
+                try {
+                    const mod = require(cand);
+                    WsImpl = mod.WebSocket || mod.default || mod;
+                    break;
+                } catch {}
+            }
+            const client = WsImpl !== globalThis.WebSocket
+                ? new WsImpl(wsUrl, { headers: { Origin: 'https://www.alarm.com', 'User-Agent': 'Mozilla/5.0' } })
+                : new WsImpl(wsUrl);`
+  );
+  next = next.replace(
+    'const wsEvent = JSON.parse(event.data);',
+    'const wsEvent = JSON.parse(typeof event.data === "string" ? event.data : String(event.data));'
+  );
+  next = next.replace(
+    `const deviceId = String(\`\${event.UnitId}-\${event.DeviceId}\`);
+            const matchesId = (id) => id === deviceId || id.endsWith('/' + deviceId);
+            const accessory = this.accessories.find((a) => matchesId(a.context.accID));`,
+    `const deviceId = String(\`\${event.UnitId}-\${event.DeviceId}\`);
+            const rawDevSuffix = event.DeviceId !== undefined && event.DeviceId !== null ? \`-\${event.DeviceId}\` : '';
+            const matchesId = (id) => id === deviceId || id.endsWith('/' + deviceId);
+            const accessory = this.accessories.find((a) => matchesId(String(a.context.accID || '')))
+                || (rawDevSuffix ? this.accessories.find((a) => String(a.context.accID || '').endsWith(rawDevSuffix)) : undefined);`
+  );
+  next = next.replace(
+    `else if ((0, Contexts_1.isCamera)(accessory)) {
+                if (node_alarm_dot_com_1.CAMERA_EVENT_TYPES.has(EventType)) {
+                    this.cameraHandler.statFromWebSocket(accessory, EventType);
+                }
+                else {
+                    this.log.debug(\`WebSocket: unknown camera event type \${EventType} for \${accessory.context.name}\`);
+                }
+            }`,
+    `else if ((0, Contexts_1.isCamera)(accessory)) {
+                this.cameraHandler.statFromWebSocket(accessory, EventType);
+            }`
+  );
+  return `${TELUS_PATCH_MARKER}\n${next}`;
+}
+
+export function healCachedAccessoriesList(accessories) {
+  if (!Array.isArray(accessories)) return { changed: false, accessories };
+  let changed = false;
+  const toC = val => Math.min(38, Math.max(10, Math.round((((Number(val) - 32) * 5) / 9) * 2) / 2));
+  for (const acc of accessories) {
+    if (acc?.context && Number(acc.context.targetTemperature) > 38) {
+      acc.context.rawSetpointInF = true;
+      acc.context.targetTemperature = toC(acc.context.targetTemperature);
+      changed = true;
+    }
+    for (const svc of acc?.services || []) {
+      for (const ch of svc?.characteristics || []) {
+        if (ch?.displayName === 'Target Temperature' && Number(ch.value) > 38) {
+          ch.value = toC(ch.value);
+          changed = true;
+        }
+      }
+    }
+  }
+  return { changed, accessories };
+}

@@ -167,6 +167,266 @@ if (-not (Test-Path -LiteralPath (Join-Path $globalModules 'homebridge-qolsys'))
   if ($LASTEXITCODE -ne 0) { throw "Failed to install homebridge-qolsys." }
 }
 
+$adcPkgDir = Join-Path $globalModules 'homebridge-node-alarm-dot-com'
+if (Test-Path -LiteralPath (Join-Path $adcPkgDir 'dist')) {
+  Write-Host "-> Applying TELUS camera motion/vehicle alert & Celsius thermostat patch..."
+  $env:HB_ADC_PKG_DIR = $adcPkgDir
+  $patchAdcScript = @'
+const fs = require('node:fs');
+const path = require('node:path');
+const MARKER = '// TELUS-APPLE-HOME-PATCH-V1';
+const dist = path.join(process.env.HB_ADC_PKG_DIR, 'dist');
+
+const cameraJs = `${MARKER}
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CameraHandler = void 0;
+const node_alarm_dot_com_1 = require("node-alarm-dot-com");
+const BaseHandler_1 = require("./BaseHandler");
+const MOTION_HOLD_MS = 15000;
+class CameraHandler extends BaseHandler_1.BaseHandler {
+    motionTimers = new Map();
+    constructor(ctx) { super(ctx); }
+    add(camera) {
+        const { api, log, ignoredDevices } = this.ctx;
+        const hap = api.hap;
+        const id = camera.id;
+        const model = camera.attributes.deviceModel;
+        const name = camera.attributes.description;
+        const isDoorbell = Boolean(camera.attributes.isDoorbellCamera);
+        const accessory = this.createAccessory(id, name);
+        accessory.context = { accID: id, name, model, motionDetected: false, motionActiveUntil: 0, isDoorbell, cameraType: 'default' };
+        if (!ignoredDevices.includes(id)) {
+            log.info(\`Adding \${model} "\${name}" (id=\${id}, uuid=\${accessory.UUID})\`);
+            if (isDoorbell) {
+                this.ctx.addAccessory(accessory, hap.Service.Doorbell, model);
+                if (!accessory.getService(hap.Service.MotionSensor)) accessory.addService(hap.Service.MotionSensor);
+            } else {
+                this.ctx.addAccessory(accessory, hap.Service.MotionSensor, model);
+            }
+            this.setup(accessory);
+            this.stat(accessory, camera);
+        }
+    }
+    setup(accessory) {
+        const { api } = this.ctx;
+        const hap = api.hap;
+        accessory.context.motionDetected = Boolean(accessory.context.motionDetected);
+        accessory.context.motionActiveUntil = Number(accessory.context.motionActiveUntil) || 0;
+        this.setAccessoryInfo(accessory, accessory.context.model);
+        this.registerIdentify(accessory);
+        if (accessory.context.isDoorbell) {
+            const db = accessory.getService(hap.Service.Doorbell);
+            if (db) {
+                db.setPrimaryService(true);
+                db.getCharacteristic(hap.Characteristic.ProgrammableSwitchEvent).removeAllListeners('get').on('get', cb => cb(null, null));
+            }
+        }
+        let ms = accessory.getService(hap.Service.MotionSensor);
+        if (!ms) ms = accessory.addService(hap.Service.MotionSensor);
+        ms.getCharacteristic(hap.Characteristic.MotionDetected).removeAllListeners('get').on('get', cb => cb(null, Boolean(accessory.context.motionDetected)));
+    }
+    reconcileDoorbell(accessory, camera) {
+        const hap = this.ctx.api.hap;
+        const isDoorbell = Boolean(camera.attributes.isDoorbellCamera);
+        if (accessory.context.isDoorbell === isDoorbell) return;
+        accessory.context.isDoorbell = isDoorbell;
+        if (isDoorbell) {
+            if (!accessory.getService(hap.Service.Doorbell)) accessory.addService(hap.Service.Doorbell);
+        } else {
+            const db = accessory.getService(hap.Service.Doorbell);
+            if (db) accessory.removeService(db);
+        }
+        this.setup(accessory);
+    }
+    stat(accessory, camera) {
+        this.reconcileDoorbell(accessory, camera);
+        const hap = this.ctx.api.hap;
+        if (accessory.context.motionDetected && Date.now() >= (accessory.context.motionActiveUntil || 0)) {
+            accessory.context.motionDetected = false;
+            accessory.getService(hap.Service.MotionSensor)?.getCharacteristic(hap.Characteristic.MotionDetected).updateValue(false);
+        }
+    }
+    triggerMotionPulse(accessory, eventType) {
+        const { api, log } = this.ctx;
+        const hap = api.hap;
+        const notify = log.logger ? log.logger.info.bind(log.logger) : log.warn.bind(log);
+        notify(\`Camera motion/activity detected for "\${accessory.context.name}" (\${accessory.context.accID}, eventType=\${eventType})\`);
+        accessory.context.motionDetected = true;
+        accessory.context.motionActiveUntil = Date.now() + MOTION_HOLD_MS;
+        const ms = accessory.getService(hap.Service.MotionSensor);
+        ms?.getCharacteristic(hap.Characteristic.MotionDetected).updateValue(true);
+        const prev = this.motionTimers.get(accessory.UUID);
+        if (prev) clearTimeout(prev);
+        const t = setTimeout(() => {
+            this.motionTimers.delete(accessory.UUID);
+            accessory.context.motionDetected = false;
+            accessory.context.motionActiveUntil = 0;
+            ms?.getCharacteristic(hap.Characteristic.MotionDetected).updateValue(false);
+        }, MOTION_HOLD_MS);
+        if (typeof t.unref === 'function') t.unref();
+        this.motionTimers.set(accessory.UUID, t);
+    }
+    statFromWebSocket(accessory, eventType) {
+        const { api, log } = this.ctx;
+        const hap = api.hap;
+        if (eventType === node_alarm_dot_com_1.WebSocketEventTypes.VideoCameraTriggered && accessory.context.isDoorbell) {
+            const notify = log.logger ? log.logger.info.bind(log.logger) : log.warn.bind(log);
+            notify(\`Doorbell ring detected for "\${accessory.context.name}" (\${accessory.context.accID})\`);
+            accessory.getService(hap.Service.Doorbell)?.getCharacteristic(hap.Characteristic.ProgrammableSwitchEvent).updateValue(hap.Characteristic.ProgrammableSwitchEvent.SINGLE_PRESS);
+        }
+        this.triggerMotionPulse(accessory, eventType);
+        return true;
+    }
+}
+exports.CameraHandler = CameraHandler;
+`;
+
+const thermoJs = `${MARKER}
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.ThermostatHandler = void 0;
+const node_alarm_dot_com_1 = require("node-alarm-dot-com");
+const States_1 = require("node-alarm-dot-com/dist/_models/States");
+const BaseHandler_1 = require("./BaseHandler");
+const fToC = f => Math.round((((f - 32) * 5) / 9) * 2) / 2;
+const cToF = c => Math.round((c * 9) / 5 + 32);
+const toC = (raw, force, fb = 21) => { const n = Number(raw); if (!Number.isFinite(n)) return fb; const c = (force || n > 45) ? fToC(n) : n; return Math.round(c * 2) / 2; };
+const clampTarget = c => { const n = Number(c); return Number.isFinite(n) ? Math.min(38, Math.max(10, Math.round(n * 2) / 2)) : 21; };
+const clampCurrent = c => { const n = Number(c); return Number.isFinite(n) ? Math.min(100, Math.max(-40, Math.round(n * 2) / 2)) : 21; };
+const curState = (s, hap, inf) => { const e = s === States_1.THERMOSTAT_STATES.AUTO && inf !== undefined && inf !== States_1.THERMOSTAT_STATES.AUTO ? inf : s; return e === States_1.THERMOSTAT_STATES.HEATING ? hap.Characteristic.CurrentHeatingCoolingState.HEAT : e === States_1.THERMOSTAT_STATES.COOLING ? hap.Characteristic.CurrentHeatingCoolingState.COOL : hap.Characteristic.CurrentHeatingCoolingState.OFF; };
+const tgtState = (s, hap) => s === States_1.THERMOSTAT_STATES.HEATING ? hap.Characteristic.TargetHeatingCoolingState.HEAT : s === States_1.THERMOSTAT_STATES.COOLING ? hap.Characteristic.TargetHeatingCoolingState.COOL : s === States_1.THERMOSTAT_STATES.AUTO ? hap.Characteristic.TargetHeatingCoolingState.AUTO : hap.Characteristic.TargetHeatingCoolingState.OFF;
+const tgtTemp = (t, conv) => { const a = t.attributes; const v = a.desiredState === States_1.THERMOSTAT_STATES.HEATING ? a.desiredHeatSetpoint : a.desiredState === States_1.THERMOSTAT_STATES.COOLING ? a.desiredCoolSetpoint : (a.inferredState === States_1.THERMOSTAT_STATES.HEATING ? a.desiredHeatSetpoint : (a.desiredCoolSetpoint ?? a.desiredHeatSetpoint)); return clampTarget(toC(v, conv, 21)); };
+class ThermostatHandler extends BaseHandler_1.BaseHandler {
+    constructor(ctx) { super(ctx); }
+    add(thermostat) {
+        const { api, ignoredDevices, tempDisplayUnitSetting } = this.ctx;
+        const hap = api.hap;
+        const id = thermostat.id;
+        const name = thermostat.attributes.description;
+        const accessory = this.createAccessory(id, name);
+        const conv = tempDisplayUnitSetting === hap.Characteristic.TemperatureDisplayUnits.FAHRENHEIT;
+        const cur = clampCurrent(toC(thermostat.attributes.ambientTemp, conv, 21));
+        const rawF = Number(thermostat.attributes.desiredHeatSetpoint) > 45 || Number(thermostat.attributes.desiredCoolSetpoint) > 45;
+        accessory.context = { accID: id, name, thermostatType: 'Thermostat', state: curState(thermostat.attributes.state, hap, thermostat.attributes.inferredState), desiredState: tgtState(thermostat.attributes.desiredState, hap), currentTemperature: cur, targetTemperature: tgtTemp(thermostat, conv), rawSetpointInF: rawF, supportsHumidity: thermostat.attributes.supportsHumidity, humidityLevel: thermostat.attributes.humidityLevel ?? 0 };
+        if (!ignoredDevices.includes(id)) {
+            this.ctx.addAccessory(accessory, hap.Service.Thermostat, 'Thermostat');
+            this.setup(accessory);
+            this.stat(accessory, thermostat);
+        }
+    }
+    setup(accessory) {
+        const { api } = this.ctx;
+        const hap = api.hap;
+        if (Number(accessory.context.targetTemperature) > 45) accessory.context.rawSetpointInF = true;
+        accessory.context.currentTemperature = clampCurrent(toC(accessory.context.currentTemperature, false, 21));
+        accessory.context.targetTemperature = clampTarget(toC(accessory.context.targetTemperature, false, 21));
+        this.setAccessoryInfo(accessory, accessory.context.thermostatType || 'Thermostat');
+        this.registerIdentify(accessory);
+        const svc = accessory.getService(hap.Service.Thermostat);
+        if (!svc) return;
+        svc.getCharacteristic(hap.Characteristic.CurrentTemperature).updateValue(accessory.context.currentTemperature);
+        svc.getCharacteristic(hap.Characteristic.TargetTemperature).updateValue(accessory.context.targetTemperature);
+        svc.getCharacteristic(hap.Characteristic.CurrentHeatingCoolingState).removeAllListeners('get').on('get', cb => cb(null, accessory.context.state));
+        svc.getCharacteristic(hap.Characteristic.TargetHeatingCoolingState).removeAllListeners('get').removeAllListeners('set').on('get', cb => cb(null, accessory.context.desiredState)).on('set', (v, cb) => this.changeThermostatState(accessory, v, cb));
+        svc.getCharacteristic(hap.Characteristic.CurrentTemperature).removeAllListeners('get').on('get', cb => cb(null, accessory.context.currentTemperature));
+        svc.getCharacteristic(hap.Characteristic.TargetTemperature).removeAllListeners('get').removeAllListeners('set').on('get', cb => cb(null, accessory.context.targetTemperature)).on('set', (v, cb) => this.changeThermostatTargetTemperature(accessory, v, cb));
+        if (accessory.context.supportsHumidity) svc.getCharacteristic(hap.Characteristic.CurrentRelativeHumidity).removeAllListeners('get').on('get', cb => cb(null, accessory.context.humidityLevel));
+    }
+    stat(accessory, thermostat) {
+        const { api, tempDisplayUnitSetting } = this.ctx;
+        const hap = api.hap;
+        const conv = tempDisplayUnitSetting === hap.Characteristic.TemperatureDisplayUnits.FAHRENHEIT;
+        if (Number(thermostat.attributes.desiredHeatSetpoint) > 45 || Number(thermostat.attributes.desiredCoolSetpoint) > 45) accessory.context.rawSetpointInF = true;
+        const cur = clampCurrent(toC(thermostat.attributes.ambientTemp, conv, accessory.context.currentTemperature ?? 21));
+        const tgt = tgtTemp(thermostat, conv);
+        const cs = curState(thermostat.attributes.state, hap, thermostat.attributes.inferredState);
+        const ts = tgtState(thermostat.attributes.desiredState, hap);
+        const hum = thermostat.attributes.humidityLevel;
+        const svc = accessory.getService(hap.Service.Thermostat);
+        if (!svc) return;
+        if (cur !== accessory.context.currentTemperature) { accessory.context.currentTemperature = cur; svc.getCharacteristic(hap.Characteristic.CurrentTemperature).updateValue(cur); }
+        if (tgt && tgt !== accessory.context.targetTemperature) { accessory.context.targetTemperature = tgt; svc.getCharacteristic(hap.Characteristic.TargetTemperature).updateValue(tgt); }
+        if (cs !== accessory.context.state) { accessory.context.state = cs; svc.getCharacteristic(hap.Characteristic.CurrentHeatingCoolingState).updateValue(cs); }
+        if (ts !== accessory.context.desiredState) { accessory.context.desiredState = ts; svc.getCharacteristic(hap.Characteristic.TargetHeatingCoolingState).updateValue(ts); }
+        if (accessory.context.supportsHumidity && hum !== undefined && hum !== accessory.context.humidityLevel) { accessory.context.humidityLevel = hum; svc.getCharacteristic(hap.Characteristic.CurrentRelativeHumidity).updateValue(hum); }
+    }
+    async changeThermostatState(accessory, value, callback) {
+        const { api, log } = this.ctx;
+        const hap = api.hap;
+        const map = { [hap.Characteristic.TargetHeatingCoolingState.HEAT]: States_1.THERMOSTAT_STATES.HEATING, [hap.Characteristic.TargetHeatingCoolingState.COOL]: States_1.THERMOSTAT_STATES.COOLING, [hap.Characteristic.TargetHeatingCoolingState.AUTO]: States_1.THERMOSTAT_STATES.AUTO, [hap.Characteristic.TargetHeatingCoolingState.OFF]: States_1.THERMOSTAT_STATES.OFF };
+        if (map[value] === undefined) return callback(new Error('Unsupported state'));
+        accessory.context.desiredState = value;
+        await this.ctx.loginSession().then(r => (0, node_alarm_dot_com_1.setThermostatState)(accessory.context.accID, map[value], r)).then(r => this.stat(accessory, r.data)).then(() => callback()).catch(e => { log.error(e.stack || String(e)); this.ctx.refreshDevices(); callback(e); });
+    }
+    async changeThermostatTargetTemperature(accessory, value, callback) {
+        const { api, log, tempDisplayUnitSetting } = this.ctx;
+        const hap = api.hap;
+        const clampedC = clampTarget(value);
+        let method;
+        if (accessory.context.desiredState === hap.Characteristic.TargetHeatingCoolingState.HEAT) method = node_alarm_dot_com_1.setThermostatTargetHeatTemperature;
+        else if (accessory.context.desiredState === hap.Characteristic.TargetHeatingCoolingState.COOL) method = node_alarm_dot_com_1.setThermostatTargetCoolTemperature;
+        else if (accessory.context.desiredState === hap.Characteristic.TargetHeatingCoolingState.AUTO) method = accessory.context.state === hap.Characteristic.CurrentHeatingCoolingState.COOL ? node_alarm_dot_com_1.setThermostatTargetCoolTemperature : accessory.context.state === hap.Characteristic.CurrentHeatingCoolingState.HEAT ? node_alarm_dot_com_1.setThermostatTargetHeatTemperature : ((accessory.context.currentTemperature ?? 21) <= clampedC ? node_alarm_dot_com_1.setThermostatTargetHeatTemperature : node_alarm_dot_com_1.setThermostatTargetCoolTemperature);
+        else { accessory.context.targetTemperature = clampedC; return callback(); }
+        accessory.context.targetTemperature = clampedC;
+        const sendInF = tempDisplayUnitSetting === hap.Characteristic.TemperatureDisplayUnits.FAHRENHEIT || accessory.context.rawSetpointInF !== false;
+        await this.ctx.loginSession().then(r => method(accessory.context.accID, sendInF ? cToF(clampedC) : clampedC, r)).then(r => this.stat(accessory, r.data)).then(() => callback()).catch(e => { log.error(e.stack || String(e)); this.ctx.refreshDevices(); callback(e); });
+    }
+    statFromWebSocket(accessory, event) {
+        const hap = this.ctx.api.hap;
+        const conv = this.ctx.tempDisplayUnitSetting === hap.Characteristic.TemperatureDisplayUnits.FAHRENHEIT;
+        const svc = accessory.getService(hap.Service.Thermostat);
+        if (!svc) return false;
+        if (event.EventType === node_alarm_dot_com_1.WebSocketEventTypes.ThermostatModeChanged) {
+            const ts = event.EventValue;
+            if (ts !== accessory.context.desiredState) { accessory.context.desiredState = ts; svc.getCharacteristic(hap.Characteristic.TargetHeatingCoolingState).updateValue(ts); }
+            if (ts !== hap.Characteristic.TargetHeatingCoolingState.AUTO && ts !== accessory.context.state) { accessory.context.state = ts; svc.getCharacteristic(hap.Characteristic.CurrentHeatingCoolingState).updateValue(ts); }
+            return true;
+        }
+        if (event.EventType === node_alarm_dot_com_1.WebSocketEventTypes.ThermostatSetPointChanged) {
+            if (Number(event.EventValue) > 45) accessory.context.rawSetpointInF = true;
+            const temp = clampTarget(toC(event.EventValue, conv, accessory.context.targetTemperature ?? 21));
+            if (temp !== accessory.context.targetTemperature) { accessory.context.targetTemperature = temp; svc.getCharacteristic(hap.Characteristic.TargetTemperature).updateValue(temp); }
+            return true;
+        }
+        return false;
+    }
+}
+exports.ThermostatHandler = ThermostatHandler;
+`;
+
+fs.writeFileSync(path.join(dist, 'handlers', 'CameraHandler.js'), cameraJs, 'utf8');
+fs.writeFileSync(path.join(dist, 'handlers', 'ThermostatHandler.js'), thermoJs, 'utf8');
+
+const idxPath = path.join(dist, 'index.js');
+let idx = fs.readFileSync(idxPath, 'utf8').replace(/\r\n/g, '\n');
+if (!idx.startsWith(MARKER)) {
+  idx = idx.replace(
+    'const client = new WebSocket(wsUrl);',
+    'let WsImpl = globalThis.WebSocket; for (const cand of [path_1.default.resolve(__dirname, "../../homebridge-config-ui-x/node_modules/ws"), path_1.default.resolve(__dirname, "../../homebridge-qolsys/node_modules/ws"), "ws"]) { try { const mod = require(cand); WsImpl = mod.WebSocket || mod.default || mod; break; } catch {} } const client = WsImpl !== globalThis.WebSocket ? new WsImpl(wsUrl, { headers: { Origin: "https://www.alarm.com", "User-Agent": "Mozilla/5.0" } }) : new WsImpl(wsUrl);'
+  );
+  idx = idx.replace(
+    'const wsEvent = JSON.parse(event.data);',
+    'const wsEvent = JSON.parse(typeof event.data === "string" ? event.data : String(event.data));'
+  );
+  idx = idx.replace(
+    "const deviceId = String(`${event.UnitId}-${event.DeviceId}`);\n            const matchesId = (id) => id === deviceId || id.endsWith('/' + deviceId);\n            const accessory = this.accessories.find((a) => matchesId(a.context.accID));",
+    "const deviceId = String(`${event.UnitId}-${event.DeviceId}`);\n            const rawDevSuffix = event.DeviceId !== undefined && event.DeviceId !== null ? `-${event.DeviceId}` : '';\n            const matchesId = (id) => id === deviceId || id.endsWith('/' + deviceId);\n            const accessory = this.accessories.find((a) => matchesId(String(a.context.accID || ''))) || (rawDevSuffix ? this.accessories.find((a) => String(a.context.accID || '').endsWith(rawDevSuffix)) : undefined);"
+  );
+  idx = idx.replace(
+    /else if \(\(0, Contexts_1\.isCamera\)\(accessory\)\) \{[\s\S]*?this\.cameraHandler\.statFromWebSocket\(accessory, EventType\);[\s\S]*?\}\s*\}/,
+    "else if ((0, Contexts_1.isCamera)(accessory)) {\n                this.cameraHandler.statFromWebSocket(accessory, EventType);\n            }"
+  );
+  fs.writeFileSync(idxPath, MARKER + '\n' + idx, 'utf8');
+}
+'@
+  try {
+    & $nodeExe -e $patchAdcScript
+  } finally {
+    Remove-Item Env:\HB_ADC_PKG_DIR -ErrorAction SilentlyContinue
+  }
+}
+
 $storageDir = Join-Path $env:USERPROFILE '.homebridge'
 $configFile = Join-Path $storageDir 'config.json'
 $startupOptsFile = Join-Path $storageDir '.uix-hb-service-homebridge-startup.json'
@@ -812,6 +1072,37 @@ if (process.env.HB_USE_SYSTEM_CA === '1') {
   startup.env.NODE_OPTIONS = '--use-system-ca';
 }
 fs.writeFileSync(startupFile, JSON.stringify(startup, null, 4) + '\n', 'utf8');
+
+const pathMod = require('node:path');
+const accDir = pathMod.join(pathMod.dirname(file), 'accessories');
+if (fs.existsSync(accDir)) {
+  const toC = v => Math.min(38, Math.max(10, Math.round((((Number(v) - 32) * 5) / 9) * 2) / 2));
+  for (const f of fs.readdirSync(accDir)) {
+    if (!f.includes('cachedAccessories')) continue;
+    const fp = pathMod.join(accDir, f);
+    try {
+      const list = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      if (!Array.isArray(list)) continue;
+      let changed = false;
+      for (const acc of list) {
+        if (acc?.context && Number(acc.context.targetTemperature) > 38) {
+          acc.context.rawSetpointInF = true;
+          acc.context.targetTemperature = toC(acc.context.targetTemperature);
+          changed = true;
+        }
+        for (const s of acc?.services || []) {
+          for (const c of s?.characteristics || []) {
+            if (c?.displayName === 'Target Temperature' && Number(c.value) > 38) {
+              c.value = toC(c.value);
+              changed = true;
+            }
+          }
+        }
+      }
+      if (changed) fs.writeFileSync(fp, JSON.stringify(list), 'utf8');
+    } catch {}
+  }
+}
 '@
   & $nodeExe -e $updateCfgScript
   if ($LASTEXITCODE -ne 0) { throw "Failed to update Homebridge configuration." }
@@ -1363,8 +1654,13 @@ $escapedAppParams = $appParamsValue.Replace("'", "''")
 
 Set-Content -LiteralPath $adminHelper -Encoding UTF8 -Value @"
 `$ErrorActionPreference = 'Stop'
+& netsh.exe advfirewall firewall delete rule name="Homebridge" *> `$null
 & netsh.exe advfirewall firewall delete rule name="Homebridge (Node.js)" *> `$null
-& netsh.exe advfirewall firewall add rule name="Homebridge (Node.js)" dir=in action=allow program="$nodeExe" remoteip=localsubnet profile=domain,private enable=yes | Out-Null
+& netsh.exe advfirewall firewall delete rule name="Homebridge mDNS (UDP 5353)" *> `$null
+& netsh.exe advfirewall firewall delete rule name="Homebridge HomeKit (Local Wi-Fi)" *> `$null
+& netsh.exe advfirewall firewall add rule name="Homebridge (Node.js)" dir=in action=allow program="$nodeExe" remoteip=localsubnet profile=any enable=yes | Out-Null
+& netsh.exe advfirewall firewall add rule name="Homebridge mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 remoteip=localsubnet profile=any enable=yes | Out-Null
+& netsh.exe advfirewall firewall add rule name="Homebridge HomeKit (Local Wi-Fi)" dir=in action=allow protocol=TCP localport=51000-59999,8581 remoteip=localsubnet profile=any enable=yes | Out-Null
 
 `$svc = Get-Service -Name 'Homebridge' -ErrorAction SilentlyContinue
 if (`$svc -and `$svc.Status -ne 'Stopped') {
@@ -1426,7 +1722,8 @@ if (-not `$svc -or `$svc.Status -ne 'Running') {
 
 try {
   Write-Host ""
-  Write-Host "-> Registering Homebridge Standby Valve Windows Service & firewall rule (click Yes if Windows UAC asks)..."
+  Write-Host "-> IMPORTANT: Click 'Yes' on the Windows UAC popup so Windows Firewall lets your iPhone connect to all 15 devices (prevents 'No Response' on iPhone)!" -ForegroundColor Yellow
+  Write-Host "-> Registering Homebridge Standby Valve Windows Service & local Wi-Fi firewall rule..."
   if (Test-IsAdmin) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $adminHelper
     if ($LASTEXITCODE -ne 0) { throw "Admin helper exited with code $LASTEXITCODE" }

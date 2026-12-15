@@ -4,11 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  healCachedAccessoriesList,
   listAdapters,
   mergeStartupOptions,
   parseCliArgs,
+  PATCHED_CAMERA_HANDLER_JS,
+  PATCHED_THERMOSTAT_HANDLER_JS,
   resolveHomeDir,
   selectAdapter,
+  TELUS_PATCH_MARKER,
+  transformAdcIndexJs,
   updateBridgeConfig,
   validateNodeVersion,
   writeUpdatedBridgeConfig
@@ -136,4 +141,40 @@ test('mergeStartupOptions preserves existing flags while adding plugin paths and
   assert.equal(merged.env.NODE_PATH, 'C:\\Users\\jibril\\AppData\\Roaming\\npm\\node_modules');
   assert.equal(merged.env.NODE_USE_SYSTEM_CA, '1');
   assert.equal(merged.env.NODE_OPTIONS, '--use-system-ca');
+});
+
+test('TELUS plugin patches fix Fahrenheit setpoint No Response and camera WebSocket alerts', () => {
+  assert.ok(PATCHED_CAMERA_HANDLER_JS.startsWith(TELUS_PATCH_MARKER));
+  assert.ok(PATCHED_THERMOSTAT_HANDLER_JS.startsWith(TELUS_PATCH_MARKER));
+
+  const sampleIndex = `const client = new WebSocket(wsUrl);
+            const deviceId = String(\`\${event.UnitId}-\${event.DeviceId}\`);
+            const matchesId = (id) => id === deviceId || id.endsWith('/' + deviceId);
+            const accessory = this.accessories.find((a) => matchesId(a.context.accID));
+            if (false) {}
+            else if ((0, Contexts_1.isCamera)(accessory)) {
+                if (node_alarm_dot_com_1.CAMERA_EVENT_TYPES.has(EventType)) {
+                    this.cameraHandler.statFromWebSocket(accessory, EventType);
+                }
+                else {
+                    this.log.debug(\`WebSocket: unknown camera event type \${EventType} for \${accessory.context.name}\`);
+                }
+            }`;
+  const patched = transformAdcIndexJs(sampleIndex);
+  assert.ok(patched.includes("Origin: 'https://www.alarm.com'"));
+  assert.ok(patched.includes('rawDevSuffix'));
+  assert.ok(!patched.includes('CAMERA_EVENT_TYPES.has(EventType)'));
+  assert.equal(transformAdcIndexJs(patched), patched);
+
+  const cached = [
+    {
+      displayName: 'Home Thermostat',
+      context: { targetTemperature: 73.3 },
+      services: [{ characteristics: [{ displayName: 'Target Temperature', value: 73.3 }] }]
+    }
+  ];
+  const healed = healCachedAccessoriesList(cached);
+  assert.equal(healed.changed, true);
+  assert.equal(healed.accessories[0].context.targetTemperature, 23);
+  assert.equal(healed.accessories[0].services[0].characteristics[0].value, 23);
 });
