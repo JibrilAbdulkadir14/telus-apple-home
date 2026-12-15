@@ -294,20 +294,28 @@ function snapshot() {
   return { localIps, physical };
 }
 
-function checkHbUi(ip, localIps, timeoutMs = 1000) {
+function checkHbPort(ip, port, matchStr, timeoutMs) {
   return new Promise(resolve => {
-    if (!ip || localIps.has(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) return resolve(false);
     let done = false;
     const finish = ok => { if (!done) { done = true; resolve(ok); } };
-    const req = http.get({ host: ip, port: 8581, path: '/', timeout: timeoutMs }, res => {
+    const req = http.get({ host: ip, port, path: port === 51826 ? '/accessories' : '/', timeout: timeoutMs }, res => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', c => { if (body.length < 8192) body += c; });
-      res.on('end', () => finish(res.statusCode === 200 && body.includes('<title>Homebridge</title>') && body.includes('<app-root>')));
+      res.on('end', () => finish(res.statusCode === 200 && body.includes(matchStr)));
     });
     req.on('timeout', () => { req.destroy(); finish(false); });
     req.on('error', () => finish(false));
   });
+}
+
+async function checkHbUi(ip, localIps, timeoutMs = 1500) {
+  if (!ip || localIps.has(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) return false;
+  const [uiOk, hapOk] = await Promise.all([
+    checkHbPort(ip, 8581, '<title>Homebridge</title>', timeoutMs),
+    checkHbPort(ip, 51826, 'homebridge.io', timeoutMs)
+  ]);
+  return uiOk || hapOk;
 }
 
 function buildPtr(unicast) {
@@ -400,10 +408,38 @@ function mdnsScan(physical, localIps, waitMs = 1400) {
       const m = line.match(/^\s*(\d+\.\d+\.\d+\.\d+)\s+[0-9a-f-]{17}\s+dynamic/i);
       if (m && !localIps.has(m[1]) && !m[1].endsWith('.255') && prefixes.some(pr => m[1].startsWith(pr))) ips.push(m[1]);
     }
-    const res = await Promise.all(ips.slice(0, 24).map(async ip => ({ ip, ok: await checkHbUi(ip, localIps, 750) })));
+    const res = await Promise.all(ips.slice(0, 24).map(async ip => ({ ip, ok: await checkHbUi(ip, localIps, 1200) })));
     const hit = res.find(r => r.ok);
     if (hit) { process.stdout.write(hit.ip); return; }
   } catch {}
+  // Cold-ARP /24 subnet sweep on Homebridge ports 51826 & 8581
+  const net = require('node:net');
+  const probeTcp = (ip, port, ms = 650) => new Promise(r => {
+    const s = net.connect({ host: ip, port });
+    let d = false;
+    const f = ok => { if (!d) { d = true; s.destroy(); r(ok); } };
+    s.setTimeout(ms, () => f(false));
+    s.on('connect', () => f(true));
+    s.on('error', () => f(false));
+  });
+  for (const p of physical) {
+    const pref = p.address.split('.').slice(0, 3).join('.');
+    const all = [];
+    for (let i = 1; i <= 254; i++) {
+      const ip = `${pref}.${i}`;
+      if (!localIps.has(ip)) all.push(ip);
+    }
+    for (let i = 0; i < all.length; i += 64) {
+      const batch = all.slice(i, i + 64);
+      const hits = await Promise.all(batch.map(async ip => {
+        const [a, b] = await Promise.all([probeTcp(ip, 51826, 650), probeTcp(ip, 8581, 650)]);
+        return (a || b) ? ip : null;
+      }));
+      for (const cand of hits.filter(Boolean)) {
+        if (await checkHbUi(cand, localIps, 1500)) { process.stdout.write(cand); return; }
+      }
+    }
+  }
 })();
 '@
 
@@ -876,11 +912,8 @@ function ensureWindowsAdapterBind(physical) {
   } catch {}
 }
 
-function verifyRemoteHomebridgeUi(ip, localIps, timeoutMs = 950) {
+function checkRemotePort(ip, port, matchStr, timeoutMs) {
   return new Promise(resolve => {
-    if (!ip || localIps.has(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) {
-      return resolve(false);
-    }
     let settled = false;
     const done = val => {
       if (!settled) {
@@ -888,20 +921,30 @@ function verifyRemoteHomebridgeUi(ip, localIps, timeoutMs = 950) {
         resolve(val);
       }
     };
-    const req = http.get({ host: ip, port: 8581, path: '/', timeout: timeoutMs }, res => {
+    const req = http.get({ host: ip, port, path: port === 51826 ? '/accessories' : '/', timeout: timeoutMs }, res => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', chunk => {
         if (body.length < 8192) body += chunk;
       });
       res.on('end', () => {
-        const isHb = res.statusCode === 200 && body.includes('<title>Homebridge</title>') && body.includes('<app-root>');
-        done(isHb);
+        done(res.statusCode === 200 && body.includes(matchStr));
       });
     });
     req.on('timeout', () => { req.destroy(); done(false); });
     req.on('error', () => done(false));
   });
+}
+
+async function verifyRemoteHomebridgeUi(ip, localIps, timeoutMs = 1500) {
+  if (!ip || localIps.has(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) {
+    return false;
+  }
+  const [uiOk, hapOk] = await Promise.all([
+    checkRemotePort(ip, 8581, '<title>Homebridge</title>', timeoutMs),
+    checkRemotePort(ip, 51826, 'homebridge.io', timeoutMs)
+  ]);
+  return uiOk || hapOk;
 }
 
 function buildPtrQuery(labels, unicastBit) {
@@ -1052,6 +1095,38 @@ async function detectMacBookPrimary() {
     if (hit) {
       writeValveConfig({ lastKnownMacIp: hit.ip, lastSeenAt: new Date().toISOString() });
       return { active: true, ip: hit.ip, via: 'arp-http', physical };
+    }
+  }
+
+  // Cold-ARP /24 subnet check on Homebridge ports 51826 & 8581
+  const net = require('node:net');
+  const probeTcp = (ip, port, ms = 600) => new Promise(r => {
+    const s = net.connect({ host: ip, port });
+    let d = false;
+    const f = ok => { if (!d) { d = true; s.destroy(); r(ok); } };
+    s.setTimeout(ms, () => f(false));
+    s.on('connect', () => f(true));
+    s.on('error', () => f(false));
+  });
+  for (const p of physical) {
+    const pref = p.address.split('.').slice(0, 3).join('.');
+    const all = [];
+    for (let i = 1; i <= 254; i++) {
+      const ip = `${pref}.${i}`;
+      if (!localIps.has(ip)) all.push(ip);
+    }
+    for (let i = 0; i < all.length; i += 64) {
+      const batch = all.slice(i, i + 64);
+      const openIps = await Promise.all(batch.map(async ip => {
+        const [a, b] = await Promise.all([probeTcp(ip, 51826, 600), probeTcp(ip, 8581, 600)]);
+        return (a || b) ? ip : null;
+      }));
+      for (const cand of openIps.filter(Boolean)) {
+        if (await verifyRemoteHomebridgeUi(cand, localIps, 1500)) {
+          writeValveConfig({ lastKnownMacIp: cand, lastSeenAt: new Date().toISOString() });
+          return { active: true, ip: cand, via: 'subnet-hap', physical };
+        }
+      }
     }
   }
 
