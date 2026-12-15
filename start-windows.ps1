@@ -254,7 +254,7 @@ function Restore-HomebridgeBackupArchive {
     $metaObj = @{}
     if (Test-Path -LiteralPath $valveMetaFile) {
       try {
-        $existingMeta = Get-Content -LiteralPath $valveMetaFile -Raw | ConvertFrom-Json
+        $existingMeta = (Get-Content -LiteralPath $valveMetaFile -Raw) -replace "^\uFEFF", '' | ConvertFrom-Json
         foreach ($prop in $existingMeta.PSObject.Properties) { $metaObj[$prop.Name] = $prop.Value }
       } catch {}
     }
@@ -263,7 +263,7 @@ function Restore-HomebridgeBackupArchive {
       $metaObj['lastKnownMacIp'] = $MacIp
       $metaObj['lastSeenAt'] = (Get-Date).ToString('o')
     }
-    ($metaObj | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath $valveMetaFile -Encoding UTF8
+    [IO.File]::WriteAllText($valveMetaFile, (($metaObj | ConvertTo-Json -Depth 5) + "`n"), (New-Object System.Text.UTF8Encoding($false)))
   } finally {
     Remove-Item -LiteralPath $tmpRestore -Recurse -Force -ErrorAction SilentlyContinue
   }
@@ -867,7 +867,7 @@ function logValve(msg) {
 function readValveConfig() {
   try {
     if (fs.existsSync(valveStateFile)) {
-      return JSON.parse(fs.readFileSync(valveStateFile, 'utf8')) || {};
+      return JSON.parse(fs.readFileSync(valveStateFile, 'utf8').replace(/^\uFEFF/, '')) || {};
     }
   } catch {}
   return {};
@@ -1274,7 +1274,7 @@ async function reconcile(isInitial = false) {
         mode = 'STANDBY';
         await stopWindowsHomebridge(`MacBook Pro primary active at ${check.ip} (${check.via})`);
         await startStandbyServer();
-        logValve(`Entered STANDBY mode — MacBook Pro (${check.ip}) is Primary.`);
+        logValve(`Entered STANDBY mode - MacBook Pro (${check.ip}) is Primary.`);
       }
       return;
     }
