@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
+  ALARMDOTCOM_PLUGIN,
   ALLOW_SCRIPTS_ARG,
   FIREWALL_RULE_NAME,
   listAdapters,
@@ -164,6 +165,9 @@ async function main() {
   if (platform === 'win32') {
     ensureWindowsFirewallRule();
   }
+
+  console.log(`\nInstalling ${ALARMDOTCOM_PLUGIN} (https://www.npmjs.com/package/homebridge-node-alarm-dot-com)...`);
+  runCommand(platform, 'npm', ['install', '-g', ALARMDOTCOM_PLUGIN], { sudo: true, env });
 
   console.log(`\nInstalling ${QOLSYS_PLUGIN} (https://www.npmjs.com/package/homebridge-qolsys)...`);
   runCommand(platform, 'npm', ['install', '-g', '--ignore-scripts', QOLSYS_PLUGIN], { sudo: true, env });

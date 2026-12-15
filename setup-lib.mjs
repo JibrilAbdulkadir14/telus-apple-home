@@ -4,6 +4,7 @@ import path from 'node:path';
 
 export const ALLOW_SCRIPTS_ARG =
   '--allow-scripts=homebridge-config-ui-x,@homebridge/node-pty-prebuilt-multiarch,macos-temperature-sensor,osx-temperature-sensor';
+export const ALARMDOTCOM_PLUGIN = 'homebridge-node-alarm-dot-com';
 export const QOLSYS_PLUGIN = 'homebridge-qolsys';
 export const FIREWALL_RULE_NAME = 'Homebridge (Node.js)';
 
@@ -120,4 +121,28 @@ export async function writeUpdatedBridgeConfig(configPath, adapterName) {
   } finally {
     await rm(partial, { force: true });
   }
+}
+
+export function mergeStartupOptions(existing, { globalModules, useSystemCa = false }) {
+  const base = existing && typeof existing === 'object' && !Array.isArray(existing)
+    ? existing
+    : {};
+  const env = base.env && typeof base.env === 'object' && !Array.isArray(base.env)
+    ? { ...base.env }
+    : {};
+  if (globalModules) {
+    env.UIX_CUSTOM_PLUGIN_PATH = globalModules;
+    env.NODE_PATH = globalModules;
+  }
+  if (useSystemCa) {
+    env.NODE_USE_SYSTEM_CA = '1';
+    env.NODE_OPTIONS = '--use-system-ca';
+  }
+  return {
+    debugMode: Boolean(base.debugMode),
+    keepOrphans: Boolean(base.keepOrphans),
+    insecureMode: base.insecureMode !== false,
+    ...base,
+    env
+  };
 }

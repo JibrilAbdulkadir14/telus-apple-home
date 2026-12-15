@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   listAdapters,
+  mergeStartupOptions,
   parseCliArgs,
   resolveHomeDir,
   selectAdapter,
@@ -121,4 +122,18 @@ test('writeUpdatedBridgeConfig writes atomically and cleans up on malformed JSON
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('mergeStartupOptions preserves existing flags while adding plugin paths and system CA env', () => {
+  const merged = mergeStartupOptions(
+    { debugMode: true, env: { CUSTOM_FLAG: 'yes' } },
+    { globalModules: 'C:\\Users\\jibril\\AppData\\Roaming\\npm\\node_modules', useSystemCa: true }
+  );
+  assert.equal(merged.debugMode, true);
+  assert.equal(merged.insecureMode, true);
+  assert.equal(merged.env.CUSTOM_FLAG, 'yes');
+  assert.equal(merged.env.UIX_CUSTOM_PLUGIN_PATH, 'C:\\Users\\jibril\\AppData\\Roaming\\npm\\node_modules');
+  assert.equal(merged.env.NODE_PATH, 'C:\\Users\\jibril\\AppData\\Roaming\\npm\\node_modules');
+  assert.equal(merged.env.NODE_USE_SYSTEM_CA, '1');
+  assert.equal(merged.env.NODE_OPTIONS, '--use-system-ca');
 });

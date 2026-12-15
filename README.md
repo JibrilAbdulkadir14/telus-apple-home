@@ -34,12 +34,12 @@ irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/s
 *(Or clone the repository and double-click [start-windows.cmd](start-windows.cmd).)*
 
 What [start-windows.ps1](start-windows.ps1) does automatically:
-1. Installs **Node.js LTS** via `winget` if Node 20+ is not already installed.
-2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, and **`homebridge-qolsys`**.
-3. Detects your physical home Wi-Fi/Ethernet adapter (skipping VPN, WSL, and VirtualBox adapters), sets **`Ciao` mDNS**, and configures the **TELUS Security Child Bridge** in `%USERPROFILE%\.homebridge\config.json`.
+1. Installs **Node.js LTS** automatically (`winget` first, with a direct **SHA-256-verified Node.js 24 LTS `.msi`** fallback if `winget` is unavailable) when Node 20+ is not already installed.
+2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, and **`homebridge-qolsys`** using Windows OS root certificates (`--use-system-ca`) when supported.
+3. Detects your physical home Wi-Fi/Ethernet adapter (skipping VPN, WSL, Hyper-V, and VirtualBox `192.168.56.1` adapters), sets **`Ciao` mDNS**, and configures (or preserves) the **TELUS Security Child Bridge** in `%USERPROFILE%\.homebridge\config.json`.
 4. **Configures automatic startup on every reboot:**
-   - **With Administrator UAC:** registers the native **`Homebridge` Windows Service** and adds a local-subnet Windows Firewall rule (`remoteip=localsubnet profile=domain,private`) so iPhones on home Wi-Fi can pair immediately.
-   - **Without Administrator rights (managed laptops):** automatically installs a silent launcher in your Windows **Startup folder** (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) so Homebridge starts automatically whenever you sign in.
+   - **With Administrator UAC:** pre-fetches `nssm.exe`, registers and verifies the native **`Homebridge` Windows Service** (inheriting your user `npm` plugin path and Windows CA store), and adds a local-subnet Windows Firewall rule (`remoteip=localsubnet profile=domain,private`) so iPhones on home Wi-Fi can pair immediately.
+   - **Without Administrator rights (managed laptops):** automatically registers a silent launcher in your Windows **Startup folder** (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) or user logon **Scheduled Task** (`Homebridge-AutoStart`) and starts Homebridge immediately in the background.
 5. Opens **`http://localhost:8581`** automatically in your browser.
 
 > **Important:** Only leave **one** computer (either your MacBook Pro, your Windows PC, or your future NAS) actively running the same TELUS / Alarm.com login at a time so two servers do not compete for the same session or duplicate accessories in Apple Home.
