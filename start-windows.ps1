@@ -134,20 +134,22 @@ if (-not (Test-Path -LiteralPath $npmCli)) {
 $useSystemCa = $false
 try {
   & $nodeExe --use-system-ca -e "process.exit(0)" *> $null
-  if ($LASTEXITCODE -eq 0) { $useSystemCa = $true }
+  if ($LASTEXITCODE -eq 0) {
+    $useSystemCa = $true
+    $env:NODE_USE_SYSTEM_CA = '1'
+  }
 } catch {}
-$nodeCaArgs = if ($useSystemCa) { @('--use-system-ca') } else { @() }
 
 Write-Host "-> Using Node.js $(& $nodeExe -v) and npm $(& $nodeExe $npmCli -v)"
 
-$npmPrefix = (& $nodeExe @nodeCaArgs $npmCli prefix -g).Trim()
+$npmPrefix = (& $nodeExe $npmCli prefix -g).Trim()
 $env:Path = "$npmPrefix;$env:Path"
 $globalModules = Join-Path $npmPrefix 'node_modules'
 $hbServiceJs = Join-Path $globalModules 'homebridge-config-ui-x\dist\bin\hb-service.js'
 
 if (-not (Test-Path -LiteralPath $hbServiceJs) -or -not (Test-Path -LiteralPath (Join-Path $globalModules 'homebridge'))) {
   Write-Host "-> Installing Homebridge and Homebridge UI..."
-  & $nodeExe @nodeCaArgs $npmCli install -g `
+  & $nodeExe $npmCli install -g `
     "--allow-scripts=homebridge-config-ui-x,@homebridge/node-pty-prebuilt-multiarch,macos-temperature-sensor,osx-temperature-sensor" `
     homebridge homebridge-config-ui-x
   if ($LASTEXITCODE -ne 0) { throw "Failed to install Homebridge and Homebridge UI." }
@@ -155,13 +157,13 @@ if (-not (Test-Path -LiteralPath $hbServiceJs) -or -not (Test-Path -LiteralPath 
 
 if (-not (Test-Path -LiteralPath (Join-Path $globalModules 'homebridge-node-alarm-dot-com'))) {
   Write-Host "-> Installing TELUS / Alarm.com Homebridge plugin..."
-  & $nodeExe @nodeCaArgs $npmCli install -g homebridge-node-alarm-dot-com
+  & $nodeExe $npmCli install -g homebridge-node-alarm-dot-com
   if ($LASTEXITCODE -ne 0) { throw "Failed to install homebridge-node-alarm-dot-com." }
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $globalModules 'homebridge-qolsys'))) {
   Write-Host "-> Installing Qolsys local Homebridge plugin..."
-  & $nodeExe @nodeCaArgs $npmCli install -g --ignore-scripts homebridge-qolsys
+  & $nodeExe $npmCli install -g --ignore-scripts homebridge-qolsys
   if ($LASTEXITCODE -ne 0) { throw "Failed to install homebridge-qolsys." }
 }
 
@@ -239,9 +241,9 @@ function Restore-HomebridgeBackupArchive {
             if (-not (Test-Path -LiteralPath $plugDest)) {
               Write-Host "-> Installing plugin '$pName' from MacBook backup..."
               if ($pName -eq 'homebridge-qolsys') {
-                & $nodeExe @nodeCaArgs $npmCli install -g --ignore-scripts $pName
+                & $nodeExe $npmCli install -g --ignore-scripts $pName
               } else {
-                & $nodeExe @nodeCaArgs $npmCli install -g $pName
+                & $nodeExe $npmCli install -g $pName
               }
             }
           }
