@@ -6,21 +6,17 @@ Write-Host "  TELUS Security -> Apple Home (Windows Secondary Standby Setup)  " 
 Write-Host "  MACBOOK PRO = PRIMARY  |  WINDOWS PC = AUTOMATIC STANDBY VALVE  " -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "How MacBook-First Standby Valve & Seamless Sync Work:" -ForegroundColor Yellow
-Write-Host "  1. Sync without re-scanning QR codes (one-time optional):"
-Write-Host "     Download a backup (.tar.gz) from your MacBook (http://localhost:8581 -> ... > Backup & Restore)"
-Write-Host "     and restore it on Windows (either place it in Downloads before running this script, or upload it in Windows UI)."
-Write-Host "  2. Pause your MacBook Pro first when testing Windows directly:"
-Write-Host "     Close the lid / shut down so your MacBook is asleep, OR run in Mac Terminal:"
-Write-Host "       sudo hb-service stop"
-Write-Host "  3. Verify on Windows without duplicating iPhone accessories:"
-Write-Host "     When http://localhost:8581 opens on Windows, click the Accessories tab—seeing all 15 TELUS"
-Write-Host "     devices load confirms Windows works 100% without scanning a second QR code!"
-Write-Host "  4. Automatic MacBook-First Valve + Manual Stop:"
-Write-Host "     - AUTOMATIC: If your MacBook Pro is ON at home, this Windows valve automatically turns OFF"
-Write-Host "       Windows Homebridge (within ~10s) so both computers NEVER sign into Alarm.com twice!"
-Write-Host "     - MANUAL (anytime in Admin PowerShell): hb-service stop   (or: hb-service uninstall)"
-Write-Host "       Then open your MacBook Pro (or run: sudo hb-service start  if stopped manually)."
+Write-Host "How Automatic Wi-Fi Sync & MacBook-First Standby Valve Work:" -ForegroundColor Yellow
+Write-Host "  1. Automatic Wi-Fi Pairing Sync (ZERO manual .tar.gz copy & ZERO QR re-scan):"
+Write-Host "     Leave your MacBook Pro OPEN on home Wi-Fi while running this script once—Windows automatically"
+Write-Host "     finds your MacBook on Wi-Fi, pulls its live .tar.gz backup over Wi-Fi, and copies your iPhone pairing!"
+Write-Host "  2. Automatic MacBook-First Standby Valve (MacBook ALWAYS comes first):"
+Write-Host "     - MacBook OPEN / ON  -> Windows automatically PAUSES Homebridge (within ~10s, zero double sign-in)."
+Write-Host "     - MacBook ASLEEP/OFF -> Windows automatically STARTS Secondary Homebridge (~30s after Mac sleeps)."
+Write-Host "  3. Optional Direct Test & Manual Controls:"
+Write-Host "     - To test Windows UI directly: close MacBook lid (or run 'sudo hb-service stop' on Mac), then"
+Write-Host "       open http://localhost:8581 -> Accessories on Windows to see all 15 TELUS devices!"
+Write-Host "     - Manual stop on Windows anytime (Admin PowerShell): hb-service stop  (or: hb-service uninstall)"
 Write-Host "------------------------------------------------------------------" -ForegroundColor DarkCyan
 Write-Host ""
 
@@ -173,39 +169,455 @@ $storageDir = Join-Path $env:USERPROFILE '.homebridge'
 $configFile = Join-Path $storageDir 'config.json'
 $startupOptsFile = Join-Path $storageDir '.uix-hb-service-homebridge-startup.json'
 $valveScriptFile = Join-Path $storageDir 'windows-standby-valve.cjs'
+$valveMetaFile = Join-Path $storageDir 'macbook-valve.json'
 New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
 
-# Optional automatic MacBook .tar.gz backup import if found in Downloads.
-$downloadsDir = Join-Path $env:USERPROFILE 'Downloads'
-if ((Test-Path -LiteralPath $downloadsDir -ErrorAction SilentlyContinue) -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
-  $latestBackup = Get-ChildItem -LiteralPath $downloadsDir -Filter 'homebridge-backup-*.tar.gz' -File -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-  if ($latestBackup) {
+function Restore-HomebridgeBackupArchive {
+  param(
+    [Parameter(Mandatory = $true)][string]$ArchivePath,
+    [string]$MacIp = ''
+  )
+  if (-not (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+    throw "Windows tar.exe is required to extract Homebridge backup archives."
+  }
+  $entries = & tar.exe -tzf $ArchivePath
+  if ($LASTEXITCODE -ne 0) {
+    throw "Archive is not a valid .tar.gz Homebridge backup."
+  }
+  foreach ($entry in $entries) {
+    if ($entry -match '^[/\\]' -or $entry -match '^[A-Za-z]:' -or $entry -match '(^|[/\\])\.\.([/\\]|$)') {
+      throw "Refusing archive with unsafe entry path: $entry"
+    }
+  }
+
+  $tmpRestore = Join-Path ([IO.Path]::GetTempPath()) ("hb-restore-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $tmpRestore -Force | Out-Null
+  try {
+    & tar.exe -xzf $ArchivePath -C $tmpRestore
+    if ($LASTEXITCODE -ne 0) { throw "Failed extracting backup archive." }
+
+    $reparseItems = Get-ChildItem -LiteralPath $tmpRestore -Recurse -Force -ErrorAction SilentlyContinue |
+      Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }
+    if ($reparseItems) {
+      throw "Refusing archive containing symbolic links."
+    }
+
+    $extractedStorage = Join-Path $tmpRestore 'storage'
+    if (-not (Test-Path -LiteralPath (Join-Path $extractedStorage 'config.json'))) {
+      throw "Archive did not contain storage/config.json."
+    }
+
+    if (Test-IsAdmin) {
+      Stop-Service -Name 'Homebridge' -Force -ErrorAction SilentlyContinue
+    }
+    Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -like '*hb-service.js*' -or $_.CommandLine -like '*windows-standby-valve.cjs*' } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 500
+
+    foreach ($cleanDir in @('persist', 'accessories')) {
+      $targetClean = Join-Path $storageDir $cleanDir
+      if (Test-Path -LiteralPath $targetClean) {
+        Remove-Item -LiteralPath $targetClean -Recurse -Force -ErrorAction SilentlyContinue
+      }
+    }
+
+    Get-ChildItem -LiteralPath $extractedStorage -Force | Where-Object {
+      $_.Name -notin @('nssm.exe', 'windows-standby-valve.cjs', 'macbook-valve.json', 'valve.log', 'homebridge.log', '.uix-secrets', 'node_modules')
+    } | ForEach-Object {
+      Copy-Item -LiteralPath $_.FullName -Destination $storageDir -Recurse -Force
+    }
+
+    $pluginsJsonPath = Join-Path $tmpRestore 'plugins.json'
+    if (Test-Path -LiteralPath $pluginsJsonPath) {
+      try {
+        $backupPlugins = Get-Content -LiteralPath $pluginsJsonPath -Raw | ConvertFrom-Json
+        foreach ($plug in $backupPlugins) {
+          $pName = [string]$plug.name
+          if ($pName -and $pName -ne 'homebridge-config-ui-x' -and $pName -match '^(?:@[\w.-]+/)?homebridge-[\w.-]+$') {
+            $plugDest = Join-Path $globalModules ($pName -replace '/', '\')
+            if (-not (Test-Path -LiteralPath $plugDest)) {
+              Write-Host "-> Installing plugin '$pName' from MacBook backup..."
+              if ($pName -eq 'homebridge-qolsys') {
+                & $nodeExe @nodeCaArgs $npmCli install -g --ignore-scripts $pName
+              } else {
+                & $nodeExe @nodeCaArgs $npmCli install -g $pName
+              }
+            }
+          }
+        }
+      } catch {}
+    }
+
+    $metaObj = @{}
+    if (Test-Path -LiteralPath $valveMetaFile) {
+      try {
+        $existingMeta = Get-Content -LiteralPath $valveMetaFile -Raw | ConvertFrom-Json
+        foreach ($prop in $existingMeta.PSObject.Properties) { $metaObj[$prop.Name] = $prop.Value }
+      } catch {}
+    }
+    $metaObj['syncedFromMacAt'] = (Get-Date).ToString('o')
+    if ($MacIp) {
+      $metaObj['lastKnownMacIp'] = $MacIp
+      $metaObj['lastSeenAt'] = (Get-Date).ToString('o')
+    }
+    ($metaObj | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath $valveMetaFile -Encoding UTF8
+  } finally {
+    Remove-Item -LiteralPath $tmpRestore -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+$discoverMacLanScript = @'
+const { execFileSync } = require('node:child_process');
+const dgram = require('node:dgram');
+const dns = require('node:dns');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+
+const SKIP_PREFIX = /^(?:loopback|vethernet|virtualbox|vmware|utun|awdl|llw|bridge|docker|br-|veth|tailscale|tun|tap|wg|gif|stf|ap\d)/i;
+const SKIP_SUB = /hyper-v|vpn|anyconnect|cisco|virtualbox|vmware|wsl|teredo|isatap|bluetooth/i;
+
+function snapshot() {
+  const localIps = new Set(['127.0.0.1', '0.0.0.0']);
+  const physical = [];
+  for (const [raw, addrs] of Object.entries(os.networkInterfaces() || {})) {
+    const name = raw.trim();
+    for (const a of addrs || []) {
+      if (a && (a.family === 'IPv4' || a.family === 4) && a.address) localIps.add(a.address);
+    }
+    if (!name || SKIP_PREFIX.test(name) || SKIP_SUB.test(name)) continue;
+    const v4 = (addrs || []).find(a => (a.family === 'IPv4' || a.family === 4) && !a.internal && !a.address.startsWith('169.254.'));
+    if (!v4 || v4.address === '192.168.56.1') continue;
+    physical.push({ name, address: v4.address });
+  }
+  return { localIps, physical };
+}
+
+function checkHbUi(ip, localIps, timeoutMs = 1000) {
+  return new Promise(resolve => {
+    if (!ip || localIps.has(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) return resolve(false);
+    let done = false;
+    const finish = ok => { if (!done) { done = true; resolve(ok); } };
+    const req = http.get({ host: ip, port: 8581, path: '/', timeout: timeoutMs }, res => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', c => { if (body.length < 8192) body += c; });
+      res.on('end', () => finish(res.statusCode === 200 && body.includes('<title>Homebridge</title>') && body.includes('<app-root>')));
+    });
+    req.on('timeout', () => { req.destroy(); finish(false); });
+    req.on('error', () => finish(false));
+  });
+}
+
+function buildPtr(unicast) {
+  const h = Buffer.alloc(12);
+  h.writeUInt16BE(0x4842, 0);
+  h.writeUInt16BE(1, 4);
+  const parts = [h];
+  for (const lbl of ['_hap', '_tcp', 'local']) {
+    const b = Buffer.from(lbl, 'ascii');
+    parts.push(Buffer.from([b.length]), b);
+  }
+  parts.push(Buffer.from([0]));
+  const t = Buffer.alloc(4);
+  t.writeUInt16BE(12, 0);
+  t.writeUInt16BE(unicast ? 0x8001 : 0x0001, 2);
+  parts.push(t);
+  return Buffer.concat(parts);
+}
+
+function mdnsScan(physical, localIps, waitMs = 1400) {
+  return new Promise(resolve => {
+    if (!physical.length) return resolve({ sigIp: null, candidates: [] });
+    const q1 = buildPtr(true), q2 = buildPtr(false);
+    const candidates = new Set();
+    const socks = [];
+    let ended = false;
+    const finish = sigIp => {
+      if (ended) return;
+      ended = true;
+      for (const s of socks) { try { s.close(); } catch {} }
+      resolve({ sigIp, candidates: Array.from(candidates) });
+    };
+    const sendAll = () => {
+      for (const s of socks) {
+        try { s.send(q1, 5353, '224.0.0.251'); s.send(q2, 5353, '224.0.0.251'); } catch {}
+      }
+    };
+    let bound = 0;
+    for (const iface of physical) {
+      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      socks.push(sock);
+      sock.on('error', () => {});
+      sock.on('message', (msg, rinfo) => {
+        const ip = rinfo?.address;
+        if (!ip || localIps.has(ip)) return;
+        candidates.add(ip);
+        const s = msg.toString('latin1').toLowerCase();
+        if (s.includes('homebridge') || s.includes('telus security')) finish(ip);
+      });
+      sock.bind(0, iface.address, () => {
+        try { sock.setMulticastInterface(iface.address); } catch {}
+        if (++bound === physical.length) sendAll();
+      });
+    }
+    setTimeout(sendAll, 350).unref();
+    setTimeout(() => finish(null), waitMs).unref();
+  });
+}
+
+(async () => {
+  const { localIps, physical } = snapshot();
+  const hint = (process.env.HB_MAC_HINT || '').trim();
+  if (hint) {
+    try {
+      const target = /^\d+\.\d+\.\d+\.\d+$/.test(hint) ? hint : (await dns.promises.lookup(hint, { family: 4 })).address;
+      if (await checkHbUi(target, localIps, 1500)) { process.stdout.write(target); return; }
+    } catch {}
+  }
+  const metaFile = process.env.HB_VALVE_META || '';
+  if (metaFile && fs.existsSync(metaFile)) {
+    try {
+      const m = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+      if (m.lastKnownMacIp && await checkHbUi(m.lastKnownMacIp, localIps, 900)) {
+        process.stdout.write(m.lastKnownMacIp); return;
+      }
+    } catch {}
+  }
+  const mdns = await mdnsScan(physical, localIps, 1400);
+  if (mdns.sigIp && await checkHbUi(mdns.sigIp, localIps, 1200)) {
+    process.stdout.write(mdns.sigIp); return;
+  }
+  for (const ip of mdns.candidates) {
+    if (await checkHbUi(ip, localIps, 900)) { process.stdout.write(ip); return; }
+  }
+  try {
+    const prefixes = physical.map(p => p.address.split('.').slice(0, 3).join('.') + '.');
+    const arp = execFileSync('arp.exe', ['-a'], { encoding: 'utf8', timeout: 1500, windowsHide: true });
+    const ips = [];
+    for (const line of arp.split(/\r?\n/)) {
+      const m = line.match(/^\s*(\d+\.\d+\.\d+\.\d+)\s+[0-9a-f-]{17}\s+dynamic/i);
+      if (m && !localIps.has(m[1]) && !m[1].endsWith('.255') && prefixes.some(pr => m[1].startsWith(pr))) ips.push(m[1]);
+    }
+    const res = await Promise.all(ips.slice(0, 24).map(async ip => ({ ip, ok: await checkHbUi(ip, localIps, 750) })));
+    const hit = res.find(r => r.ok);
+    if (hit) { process.stdout.write(hit.ip); return; }
+  } catch {}
+})();
+'@
+
+function Find-MacBookHomebridgeOnWifi {
+  param([string]$Hint = '')
+  $env:HB_VALVE_META = $valveMetaFile
+  $env:HB_MAC_HINT = $Hint
+  try {
+    return (& $nodeExe -e $discoverMacLanScript).Trim()
+  } finally {
+    Remove-Item Env:\HB_VALVE_META, Env:\HB_MAC_HINT -ErrorAction SilentlyContinue
+  }
+}
+
+function Pull-BackupFromMacBookWifi {
+  param([Parameter(Mandatory = $true)][string]$MacIp)
+
+  $pullNodeScript = @'
+const fs = require('node:fs');
+const { pipeline } = require('node:stream/promises');
+
+const base = `http://${process.env.HB_MAC_IP}:8581`;
+const mode = process.env.HB_PULL_STAGE;
+
+(async () => {
+  if (mode === 'probe') {
+    const settingsRes = await fetch(`${base}/api/auth/settings`, { signal: AbortSignal.timeout(5000) });
+    const settings = settingsRes.ok ? await settingsRes.json() : {};
+    if (settings.formAuth === false) {
+      const noauth = await fetch(`${base}/api/auth/noauth`, { method: 'POST', signal: AbortSignal.timeout(5000) });
+      if (noauth.ok) {
+        const body = await noauth.json();
+        if (body?.access_token) { process.stdout.write(`TOKEN:${body.access_token}`); return; }
+      }
+    }
+    const defRes = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'admin' }),
+      signal: AbortSignal.timeout(6000)
+    });
+    if (defRes.ok) {
+      const body = await defRes.json();
+      if (body?.access_token) { process.stdout.write(`TOKEN:${body.access_token}`); return; }
+    }
+    process.stdout.write('NEED_LOGIN');
+    return;
+  }
+
+  if (mode === 'login') {
+    const payload = {
+      username: process.env.HB_MAC_USER || 'admin',
+      password: process.env.HB_MAC_PASS || ''
+    };
+    if (process.env.HB_MAC_OTP) payload.otp = process.env.HB_MAC_OTP;
+    const res = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (res.status === 412) { process.stdout.write('NEED_OTP'); return; }
+    if (!res.ok) { process.stdout.write(`ERR:${res.status}`); return; }
+    const body = await res.json();
+    process.stdout.write(body?.access_token ? `TOKEN:${body.access_token}` : 'ERR:NO_TOKEN');
+    return;
+  }
+
+  if (mode === 'download') {
+    const res = await fetch(`${base}/api/backup/download`, {
+      headers: { Authorization: `Bearer ${process.env.HB_MAC_TOKEN}` },
+      signal: AbortSignal.timeout(30000)
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`HTTP ${res.status} downloading backup from MacBook`);
+    }
+    await pipeline(res.body, fs.createWriteStream(process.env.HB_MAC_OUT));
+    process.stdout.write('DOWNLOADED');
+  }
+})().catch(e => {
+  process.stderr.write(String(e?.message || e));
+  process.exit(1);
+});
+'@
+
+  $env:HB_MAC_IP = $MacIp
+  $token = ''
+  try {
+    $env:HB_PULL_STAGE = 'probe'
+    $probeOut = (& $nodeExe -e $pullNodeScript).Trim()
+    if ($probeOut.StartsWith('TOKEN:')) {
+      $token = $probeOut.Substring(6)
+    } else {
+      Write-Host ""
+      Write-Host "-> Sign in once to your MacBook's Homebridge UI (http://$($MacIp):8581) to pull its backup over Wi-Fi:" -ForegroundColor Cyan
+      for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $macUiUser = Read-Host "   MacBook Homebridge UI Username (press Enter for 'admin', or 's' to skip)"
+        if ($macUiUser -match '^(?i)s(?:kip)?$') { break }
+        if ([string]::IsNullOrWhiteSpace($macUiUser)) { $macUiUser = 'admin' }
+        $secUiPass = Read-Host "   MacBook Homebridge UI Password" -AsSecureString
+        $bstrUi = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secUiPass)
+        $macUiPass = ''
+        try { $macUiPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstrUi) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstrUi) }
+
+        $env:HB_PULL_STAGE = 'login'
+        $env:HB_MAC_USER = $macUiUser
+        $env:HB_MAC_PASS = $macUiPass
+        $env:HB_MAC_OTP = ''
+        $loginOut = (& $nodeExe -e $pullNodeScript).Trim()
+        if ($loginOut -eq 'NEED_OTP') {
+          $env:HB_MAC_OTP = Read-Host "   MacBook Homebridge UI 2FA Code"
+          $loginOut = (& $nodeExe -e $pullNodeScript).Trim()
+        }
+        Remove-Item Env:\HB_MAC_USER, Env:\HB_MAC_PASS, Env:\HB_MAC_OTP -ErrorAction SilentlyContinue
+
+        if ($loginOut.StartsWith('TOKEN:')) {
+          $token = $loginOut.Substring(6)
+          break
+        }
+        Write-Host "   Login rejected ($loginOut). Try again ($attempt/3), or type 's' to skip." -ForegroundColor Yellow
+      }
+    }
+
+    if ($token) {
+      Write-Host "-> Pulling live .tar.gz backup directly from your MacBook Pro ($MacIp) over Wi-Fi..." -ForegroundColor Cyan
+      $tmpArchive = Join-Path ([IO.Path]::GetTempPath()) ("macbook-wifi-backup-" + [guid]::NewGuid().ToString('N') + '.tar.gz')
+      try {
+        $env:HB_PULL_STAGE = 'download'
+        $env:HB_MAC_TOKEN = $token
+        $env:HB_MAC_OUT = $tmpArchive
+        $dlOut = (& $nodeExe -e $pullNodeScript).Trim()
+        if ($dlOut -ne 'DOWNLOADED' -or -not (Test-Path -LiteralPath $tmpArchive)) {
+          throw "Backup download did not complete."
+        }
+        Restore-HomebridgeBackupArchive -ArchivePath $tmpArchive -MacIp $MacIp
+        Write-Host "-> Synced all 15 TELUS devices & iPhone Apple Home pairing over Wi-Fi (ZERO QR scan or manual file copy needed)!" -ForegroundColor Green
+        return $true
+      } finally {
+        Remove-Item Env:\HB_MAC_TOKEN, Env:\HB_MAC_OUT -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tmpArchive -Force -ErrorAction SilentlyContinue
+      }
+    }
+    return $false
+  } finally {
+    Remove-Item Env:\HB_MAC_IP, Env:\HB_PULL_STAGE, Env:\HB_MAC_USER, Env:\HB_MAC_PASS, Env:\HB_MAC_OTP, Env:\HB_MAC_TOKEN, Env:\HB_MAC_OUT -ErrorAction SilentlyContinue
+  }
+}
+
+$alreadySyncedAt = ''
+if (Test-Path -LiteralPath $valveMetaFile) {
+  try {
+    $alreadySyncedAt = [string]((Get-Content -LiteralPath $valveMetaFile -Raw | ConvertFrom-Json).syncedFromMacAt)
+  } catch {}
+}
+
+Write-Host "-> Scanning home Wi-Fi for your MacBook Pro Homebridge..."
+$foundMacIp = Find-MacBookHomebridgeOnWifi
+$syncedNow = $false
+
+if (-not $alreadySyncedAt) {
+  if (-not $foundMacIp) {
     try {
       Write-Host ""
-      $restoreAns = Read-Host "Found MacBook backup '$($latestBackup.Name)' in Downloads. Restore it now so iPhone pairs with zero QR re-scan? (y/N)"
-      if ($restoreAns -match '^(?i)y(?:es)?$') {
-        $tmpRestore = Join-Path ([IO.Path]::GetTempPath()) ("hb-restore-" + [guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $tmpRestore -Force | Out-Null
-        try {
-          & tar.exe -xzf $latestBackup.FullName -C $tmpRestore
-          $extractedStorage = Join-Path $tmpRestore 'storage'
-          if (-not (Test-Path -LiteralPath (Join-Path $extractedStorage 'config.json'))) {
-            throw "Archive did not contain storage/config.json."
-          }
-          Get-ChildItem -LiteralPath $extractedStorage -Force | Where-Object {
-            $_.Name -notin @('nssm.exe', 'homebridge.log', '.uix-secrets', 'node_modules')
-          } | ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination $storageDir -Recurse -Force
-          }
-          Write-Host "-> Restored MacBook backup '$($latestBackup.Name)' into $storageDir!" -ForegroundColor Green
-        } finally {
-          Remove-Item -LiteralPath $tmpRestore -Recurse -Force -ErrorAction SilentlyContinue
+      Write-Host "-> MacBook Pro was not detected awake on Wi-Fi yet." -ForegroundColor Yellow
+      $wakeInput = Read-Host "   Open your MacBook Pro lid so it joins Wi-Fi and press Enter to auto-sync over Wi-Fi (or enter MacBook IP, or 's' to skip)"
+      if ($wakeInput -notmatch '^(?i)s(?:kip)?$') {
+        $hintVal = $wakeInput.Trim()
+        for ($scanTry = 1; $scanTry -le 4; $scanTry++) {
+          Write-Host "   Scanning Wi-Fi for MacBook Pro ($scanTry/4)..."
+          $foundMacIp = Find-MacBookHomebridgeOnWifi -Hint $hintVal
+          if ($foundMacIp) { break }
+          Start-Sleep -Seconds 2
         }
       }
+    } catch {}
+  }
+
+  if ($foundMacIp) {
+    Write-Host "-> Found your MacBook Pro Homebridge on Wi-Fi at http://$($foundMacIp):8581 !" -ForegroundColor Green
+    try {
+      $syncedNow = Pull-BackupFromMacBookWifi -MacIp $foundMacIp
     } catch {
-      Write-Host "-> Backup restore skipped: $($_.Exception.Message)" -ForegroundColor Yellow
+      Write-Host "-> Automatic Wi-Fi sync encountered an issue ($($_.Exception.Message)); continuing..." -ForegroundColor Yellow
+    }
+  }
+} elseif ($foundMacIp) {
+  Write-Host "-> Found MacBook Pro at http://$($foundMacIp):8581 (already synced on $alreadySyncedAt)." -ForegroundColor Green
+  try {
+    $resyncAns = Read-Host "   Re-sync latest devices/settings from MacBook over Wi-Fi? (y/N)"
+    if ($resyncAns -match '^(?i)y(?:es)?$') {
+      $syncedNow = Pull-BackupFromMacBookWifi -MacIp $foundMacIp
+    }
+  } catch {}
+}
+
+# Fallback: if still not synced over Wi-Fi, check if a homebridge-backup-*.tar.gz is in Downloads.
+if (-not $syncedNow -and -not $alreadySyncedAt) {
+  $downloadsDir = Join-Path $env:USERPROFILE 'Downloads'
+  if ((Test-Path -LiteralPath $downloadsDir -ErrorAction SilentlyContinue) -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+    $latestBackup = Get-ChildItem -LiteralPath $downloadsDir -Filter 'homebridge-backup-*.tar.gz' -File -ErrorAction SilentlyContinue |
+      Sort-Object LastWriteTime -Descending |
+      Select-Object -First 1
+    if ($latestBackup) {
+      try {
+        Write-Host ""
+        $restoreAns = Read-Host "Found backup '$($latestBackup.Name)' in Downloads. Restore it now so iPhone pairs with zero QR re-scan? (y/N)"
+        if ($restoreAns -match '^(?i)y(?:es)?$') {
+          Restore-HomebridgeBackupArchive -ArchivePath $latestBackup.FullName
+          Write-Host "-> Restored backup '$($latestBackup.Name)' into $storageDir!" -ForegroundColor Green
+        }
+      } catch {
+        Write-Host "-> Backup restore skipped: $($_.Exception.Message)" -ForegroundColor Yellow
+      }
     }
   }
 }
@@ -1044,9 +1456,8 @@ Start-Process 'http://localhost:8581'
 
 Write-Host ""
 Write-Host "Quick Reference (MacBook Primary <-> Windows Secondary):" -ForegroundColor Cyan
-Write-Host "  1. Sync without QR re-scan: Download backup (.tar.gz) on MacBook (http://localhost:8581 -> ... > Backup & Restore)"
-Write-Host "     and restore it on Windows (http://localhost:8581 -> ... > Backup & Restore)."
-Write-Host "  2. Test Windows directly: Close MacBook lid (or run 'sudo hb-service stop' on Mac), then check the"
-Write-Host "     Accessories tab in http://localhost:8581 on Windows—all 15 TELUS devices load with no second QR scan!"
+Write-Host "  1. Zero-QR Sync: Already automated over Wi-Fi! (Rerun start-windows.cmd anytime while MacBook is open to re-sync.)"
+Write-Host "  2. Test Windows directly: Close MacBook lid (or run 'sudo hb-service stop' on Mac), wait ~30s, then check"
+Write-Host "     the Accessories tab in http://localhost:8581 on Windows—all 15 TELUS devices load with no second QR scan!"
 Write-Host "  3. Switch back to MacBook: Just open your MacBook Pro (Windows Valve auto-stops Windows in ~10s),"
 Write-Host "     or manually stop Windows anytime in Admin PowerShell: hb-service stop  (or: hb-service uninstall)."
