@@ -60,6 +60,46 @@ What [start-windows.ps1](start-windows.ps1) does automatically:
 
 ---
 
+## Adding Sony Bravia TVs & Dyson Smart Home (Step-by-Step)
+
+Both Sony Bravia (`Sony Bravia TV Bridge`) and Dyson (`Dyson Smart Home Bridge`) run in **their own isolated Child Bridges**, so your existing **TELUS / Alarm.com** login, 2FA cookie, and 15 security accessories are **never** modified or affected.
+
+### Step 1 — Run on Your MacBook Pro (Primary)
+
+1. **Turn on all your Sony TVs** first, and on each TV enable **Settings -> Network -> Remote Start -> On** (so Apple Home can wake the TV when it is off).
+2. Open **Terminal** on your MacBook (`Cmd + Space` -> type `Terminal` -> press Enter) and run:
+
+   ```sh
+   bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
+   ```
+
+3. Enter your **Mac login password** if prompted. The script automatically discovers all powered-on Sony Bravia TVs on your Wi-Fi and assigns each TV its own port (`8999`, `8998`, ...).
+
+### Step 2 — Pair Your Sony TVs in Apple Home
+
+1. Look at your Sony TV screen for the **4-digit PIN**, then open **`http://localhost:8999`** in your browser to enter that PIN (`http://localhost:8998` for TV #2).
+   - *(Tip: If another Sony TV was off earlier, turn it on anytime and open **`http://localhost:8999`** -> **Discover TVs** tab to add it in one click, or rerun the command above.)*
+2. On your iPhone **Home** app, tap **`+` -> Add Accessory -> More Options...**, tap each Sony TV, and enter the **8-digit Homebridge setup PIN** shown at the top of `http://localhost:8581`.
+
+### Step 3 — Pair Your Dyson Wi-Fi Purifier / Fan / Heater
+
+1. Make sure your Dyson is plugged in and connected to home Wi-Fi (visible in the **MyDyson** app).
+2. Open **`http://localhost:48000`** on your computer and sign in once with your **MyDyson** email, password, and 2FA email code to display your Dyson's **Serial Number** and **Credentials** string.
+3. Open **`http://localhost:8581` -> Plugins -> Dyson -> Settings**, paste your Dyson's **IP Address**, **Serial**, and **Credentials**, save, and restart the Dyson Child Bridge.
+4. Click the **wrench icon (`Bridge Settings`)** on **Dyson** in `http://localhost:8581` -> **Plugins** and scan the **Dyson Smart Home Bridge** QR code in **Apple Home -> `+` -> Add Accessory**.
+
+### Step 4 — Sync to Windows Secondary & Approve One-Time Firewall Rule
+
+Whenever you have Administrator rights on your Windows PC (and want Windows to pull your latest MacBook pairings over Wi-Fi + permanently save the local Wi-Fi firewall rule for your iPhone), leave your MacBook open for 30 seconds and run this in Windows **PowerShell**:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$HOME\telus-apple-home\start-windows.ps1" -ResyncFromMac
+```
+
+Click **Yes** on the one-time Windows UAC firewall prompt. Once saved, Windows keeps the firewall rule and pairings permanently—you never need Admin rights or to touch your MacBook on future startups.
+
+---
+
 ## Restarting & Day-to-Day Operation
 
 ### MacBook Pro — Just Open Your MacBook and It Runs (`launchd` Verified)
