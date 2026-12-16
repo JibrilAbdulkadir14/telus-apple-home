@@ -42,7 +42,26 @@ What [start-windows.ps1](start-windows.ps1) does automatically:
    - **Without Administrator rights (managed laptops):** automatically registers a silent launcher in your Windows **Startup folder** (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) or user logon **Scheduled Task** (`Homebridge-AutoStart`) and starts Homebridge immediately in the background.
 5. Opens **`http://localhost:8581`** automatically in your browser.
 
-> **Important:** Only leave **one** computer (either your MacBook Pro, your Windows PC, or your future NAS) actively running the same TELUS / Alarm.com login at a time so two servers do not compete for the same session or duplicate accessories in Apple Home.
+### One-Time Windows Admin / Firewall Command (Fixes iPhone "No Response" on Windows)
+
+Once you have temporary or full Administrator rights on your Windows PC, open normal **PowerShell** (Start -> type `PowerShell` under your regular Windows account) and run **one** of the commands below, then click **Yes** / enter Admin credentials on the Windows UAC prompt **once**:
+
+- **Option A — Enable Windows Firewall for existing TELUS setup (MacBook can stay closed/off):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1"
+  ```
+- **Option B — Enable Windows Firewall AND pull any new Sony TV / Dyson pairings from MacBook (leave MacBook open on Wi-Fi for 30s):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac
+  ```
+- **Option C — Firewall-only command (if you or IT open a separate Administrator Command Prompt directly):**
+  ```cmd
+  netsh advfirewall firewall add rule name="Homebridge (Node.js)" dir=in action=allow program="C:\Program Files\nodejs\node.exe" remoteip=localsubnet profile=domain,private enable=yes & netsh advfirewall firewall add rule name="Homebridge mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 remoteip=localsubnet profile=domain,private enable=yes & netsh advfirewall firewall add rule name="Homebridge HomeKit (Local Wi-Fi)" dir=in action=allow protocol=TCP localport=51000-59999,8581,8995-8999,48000 remoteip=localsubnet profile=domain,private enable=yes
+  ```
+
+Once approved that single time, Windows permanently saves the firewall rules—even after temporary Admin rights expire, your iPhone **Home** app will connect to Windows automatically whenever your MacBook lid is closed!
+
+> **Important:** Windows includes the automatic **MacBook-First Standby Valve**—whenever your MacBook Pro wakes up on Wi-Fi, Windows pauses Homebridge within ~10 seconds so both computers never sign into Alarm.com at the same time.
 
 ---
 
@@ -93,7 +112,7 @@ Both Sony Bravia (`Sony Bravia TV Bridge`) and Dyson (`Dyson Smart Home Bridge`)
 Whenever you have Administrator rights on your Windows PC (and want Windows to pull your latest MacBook pairings over Wi-Fi + permanently save the local Wi-Fi firewall rule for your iPhone), leave your MacBook open for 30 seconds and run this in Windows **PowerShell**:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "$HOME\telus-apple-home\start-windows.ps1" -ResyncFromMac
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac
 ```
 
 Click **Yes** on the one-time Windows UAC firewall prompt. Once saved, Windows keeps the firewall rule and pairings permanently—you never need Admin rights or to touch your MacBook on future startups.
