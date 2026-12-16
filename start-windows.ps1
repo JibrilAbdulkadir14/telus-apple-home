@@ -1,4 +1,8 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param(
+  [switch]$ResyncFromMac
+)
+
+$ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 Write-Host "==================================================================" -ForegroundColor Cyan
@@ -424,6 +428,32 @@ if (!idx.startsWith(MARKER)) {
     & $nodeExe -e $patchAdcScript
   } finally {
     Remove-Item Env:\HB_ADC_PKG_DIR -ErrorAction SilentlyContinue
+  }
+}
+
+$ciaoResponderJs = Join-Path $globalModules 'homebridge\node_modules\@homebridge\ciao\lib\Responder.js'
+if (Test-Path -LiteralPath $ciaoResponderJs) {
+  $env:HB_CIAO_RESPONDER = $ciaoResponderJs
+  $patchCiaoScript = @'
+const fs = require('node:fs');
+const fp = process.env.HB_CIAO_RESPONDER;
+let src = fs.readFileSync(fp, 'utf8');
+if (!src.startsWith('// TELUS-CIAO-BROADCAST-V1')) {
+  src = src.replace(
+    'if (options?.periodicBroadcasts) {\n            this.broadcastInterval = setTimeout(this.handlePeriodicBroadcasts.bind(this), 30000).unref();\n        }',
+    'if (options?.periodicBroadcasts !== false) {\n            this.broadcastInterval = setTimeout(this.handlePeriodicBroadcasts.bind(this), 10000).unref();\n        }'
+  );
+  src = src.replace(
+    /if \(options\?\.periodicBroadcasts\) \{\r?\n\s*this\.broadcastInterval = setTimeout\(this\.handlePeriodicBroadcasts\.bind\(this\), 30000\)\.unref\(\);\r?\n\s*\}/,
+    'if (options?.periodicBroadcasts !== false) {\n            this.broadcastInterval = setTimeout(this.handlePeriodicBroadcasts.bind(this), 10000).unref();\n        }'
+  );
+  fs.writeFileSync(fp, '// TELUS-CIAO-BROADCAST-V1\n' + src, 'utf8');
+}
+'@
+  try {
+    & $nodeExe -e $patchCiaoScript
+  } finally {
+    Remove-Item Env:\HB_CIAO_RESPONDER -ErrorAction SilentlyContinue
   }
 }
 
@@ -854,15 +884,16 @@ const mode = process.env.HB_PULL_STAGE;
 $alreadySyncedAt = ''
 if (Test-Path -LiteralPath $valveMetaFile) {
   try {
-    $alreadySyncedAt = [string]((Get-Content -LiteralPath $valveMetaFile -Raw | ConvertFrom-Json).syncedFromMacAt)
+    $alreadySyncedAt = [string](((Get-Content -LiteralPath $valveMetaFile -Raw) -replace "^\uFEFF", '' | ConvertFrom-Json).syncedFromMacAt)
   } catch {}
 }
+$persistDir = Join-Path $storageDir 'persist'
+$hasLocalPairing = [bool]((Test-Path -LiteralPath $persistDir) -and (Get-ChildItem -LiteralPath $persistDir -Filter 'AccessoryInfo.*.json' -File -ErrorAction SilentlyContinue))
 
-Write-Host "-> Scanning home Wi-Fi for your MacBook Pro Homebridge..."
-$foundMacIp = Find-MacBookHomebridgeOnWifi
 $syncedNow = $false
-
-if (-not $alreadySyncedAt) {
+if ($ResyncFromMac -or (-not $alreadySyncedAt -and -not $hasLocalPairing)) {
+  Write-Host "-> Scanning home Wi-Fi for your MacBook Pro Homebridge (one-time initial sync)..."
+  $foundMacIp = Find-MacBookHomebridgeOnWifi
   if (-not $foundMacIp) {
     try {
       Write-Host ""
@@ -888,36 +919,29 @@ if (-not $alreadySyncedAt) {
       Write-Host "-> Automatic Wi-Fi sync encountered an issue ($($_.Exception.Message)); continuing..." -ForegroundColor Yellow
     }
   }
-} elseif ($foundMacIp) {
-  Write-Host "-> Found MacBook Pro at http://$($foundMacIp):8581 (already synced on $alreadySyncedAt)." -ForegroundColor Green
-  try {
-    $resyncAns = Read-Host "   Re-sync latest devices/settings from MacBook over Wi-Fi? (y/N)"
-    if ($resyncAns -match '^(?i)y(?:es)?$') {
-      $syncedNow = Pull-BackupFromMacBookWifi -MacIp $foundMacIp
-    }
-  } catch {}
-}
 
-# Fallback: if still not synced over Wi-Fi, check if a homebridge-backup-*.tar.gz is in Downloads.
-if (-not $syncedNow -and -not $alreadySyncedAt) {
-  $downloadsDir = Join-Path $env:USERPROFILE 'Downloads'
-  if ((Test-Path -LiteralPath $downloadsDir -ErrorAction SilentlyContinue) -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
-    $latestBackup = Get-ChildItem -LiteralPath $downloadsDir -Filter 'homebridge-backup-*.tar.gz' -File -ErrorAction SilentlyContinue |
-      Sort-Object LastWriteTime -Descending |
-      Select-Object -First 1
-    if ($latestBackup) {
-      try {
-        Write-Host ""
-        $restoreAns = Read-Host "Found backup '$($latestBackup.Name)' in Downloads. Restore it now so iPhone pairs with zero QR re-scan? (y/N)"
-        if ($restoreAns -match '^(?i)y(?:es)?$') {
-          Restore-HomebridgeBackupArchive -ArchivePath $latestBackup.FullName
-          Write-Host "-> Restored backup '$($latestBackup.Name)' into $storageDir!" -ForegroundColor Green
+  if (-not $syncedNow) {
+    $downloadsDir = Join-Path $env:USERPROFILE 'Downloads'
+    if ((Test-Path -LiteralPath $downloadsDir -ErrorAction SilentlyContinue) -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+      $latestBackup = Get-ChildItem -LiteralPath $downloadsDir -Filter 'homebridge-backup-*.tar.gz' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+      if ($latestBackup) {
+        try {
+          Write-Host ""
+          $restoreAns = Read-Host "Found backup '$($latestBackup.Name)' in Downloads. Restore it now so iPhone pairs with zero QR re-scan? (y/N)"
+          if ($restoreAns -match '^(?i)y(?:es)?$') {
+            Restore-HomebridgeBackupArchive -ArchivePath $latestBackup.FullName
+            Write-Host "-> Restored backup '$($latestBackup.Name)' into $storageDir!" -ForegroundColor Green
+          }
+        } catch {
+          Write-Host "-> Backup restore skipped: $($_.Exception.Message)" -ForegroundColor Yellow
         }
-      } catch {
-        Write-Host "-> Backup restore skipped: $($_.Exception.Message)" -ForegroundColor Yellow
       }
     }
   }
+} else {
+  Write-Host "-> Local Apple Home pairing & 15-device config already present on Windows (zero MacBook touch needed)." -ForegroundColor Green
 }
 
 # Detect primary physical home Wi-Fi or Ethernet interface (skipping VPN, WSL, Hyper-V, and VirtualBox 192.168.56.1).
@@ -1627,168 +1651,107 @@ if (-not (Test-Path -LiteralPath $nssmExe)) {
   }
 }
 
+# 1. Ensure Windows Firewall allows iPhone HomeKit & mDNS over local home Wi-Fi (uses built-in cmd.exe + netsh.exe with zero temp script files, so corporate UAC works under any admin account and only asks ONCE ever).
+$hasHomeKitFw = [bool](Get-NetFirewallRule -DisplayName 'Homebridge HomeKit (Local Wi-Fi)' -ErrorAction SilentlyContinue)
+if ($hasHomeKitFw) {
+  Write-Host "-> Windows Firewall HomeKit & mDNS rules for iPhone are already active!" -ForegroundColor Green
+} else {
+  Write-Host ""
+  Write-Host "-> Opening one-time Windows Firewall UAC prompt so your iPhone can connect to all 15 devices on Windows..." -ForegroundColor Yellow
+  $fwCmd = @(
+    'netsh advfirewall firewall delete rule name="Homebridge" >nul 2>&1',
+    'netsh advfirewall firewall delete rule name="Homebridge (Node.js)" >nul 2>&1',
+    'netsh advfirewall firewall delete rule name="Homebridge mDNS (UDP 5353)" >nul 2>&1',
+    'netsh advfirewall firewall delete rule name="Homebridge HomeKit (Local Wi-Fi)" >nul 2>&1',
+    "netsh advfirewall firewall add rule name=`"Homebridge (Node.js)`" dir=in action=allow program=`"$nodeExe`" remoteip=localsubnet profile=domain,private enable=yes",
+    'netsh advfirewall firewall add rule name="Homebridge mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 remoteip=localsubnet profile=domain,private enable=yes',
+    'netsh advfirewall firewall add rule name="Homebridge HomeKit (Local Wi-Fi)" dir=in action=allow protocol=TCP localport=51000-59999,8581 remoteip=localsubnet profile=domain,private enable=yes'
+  ) -join ' & '
+  try {
+    if (Test-IsAdmin) {
+      & cmd.exe /d /c $fwCmd | Out-Null
+    } else {
+      $fwProc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/d', '/c', $fwCmd) -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+      if ($fwProc.ExitCode -ne 0) { throw "netsh exited with code $($fwProc.ExitCode)" }
+    }
+    if (Get-NetFirewallRule -DisplayName 'Homebridge HomeKit (Local Wi-Fi)' -ErrorAction SilentlyContinue) {
+      Write-Host "-> Added local Wi-Fi Windows Firewall rules for iPhone HomeKit & mDNS!" -ForegroundColor Green
+    } else {
+      Write-Host "-> Warning: Firewall rule could not be verified. Check Windows Defender Firewall if iPhone shows No Response." -ForegroundColor Yellow
+    }
+  } catch {
+    Write-Host "-> Warning: Windows Firewall UAC was declined or blocked ($($_.Exception.Message))—iPhone will show 'No Response' until allowed." -ForegroundColor Red
+  }
+}
+
+# 2. Register automatic Standby Valve startup & launch cleanly under the current user account (works seamlessly on corporate & personal PCs with zero path ACL issues).
 $startupDir = [Environment]::GetFolderPath('Startup')
 if ([string]::IsNullOrWhiteSpace($startupDir) -and $env:APPDATA) {
   $startupDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
 }
 $startupVbs = if ($startupDir) { Join-Path $startupDir 'Homebridge-AutoStart.vbs' } else { '' }
 
-$adminHelper = Join-Path ([IO.Path]::GetTempPath()) "hb-admin-setup-$([guid]::NewGuid().ToString('N')).ps1"
-$escapedNode = $nodeExe.Replace("'", "''")
-$escapedHbService = $hbServiceJs.Replace("'", "''")
-$escapedValve = $valveScriptFile.Replace("'", "''")
-$escapedStorage = $storageDir.Replace("'", "''")
-$escapedGlobalModules = $globalModules.Replace("'", "''")
-$escapedNpmPrefix = $npmPrefix.Replace("'", "''")
-$escapedAppData = ($env:APPDATA | Out-String).Trim().Replace("'", "''")
-$escapedLocalAppData = ($env:LOCALAPPDATA | Out-String).Trim().Replace("'", "''")
-$escapedUserProfile = ($env:USERPROFILE | Out-String).Trim().Replace("'", "''")
-$caFlagLiteral = if ($useSystemCa) { "'--use-system-ca'" } else { '' }
-$useSystemCaLiteral = if ($useSystemCa) { '$true' } else { '$false' }
-$appParamsValue = if ($useSystemCa) {
-  "--use-system-ca `"$valveScriptFile`" `"$hbServiceJs`" `"$storageDir`" `"$globalModules`""
-} else {
-  "`"$valveScriptFile`" `"$hbServiceJs`" `"$storageDir`" `"$globalModules`""
-}
-$escapedAppParams = $appParamsValue.Replace("'", "''")
-
-Set-Content -LiteralPath $adminHelper -Encoding UTF8 -Value @"
-`$ErrorActionPreference = 'Stop'
-& netsh.exe advfirewall firewall delete rule name="Homebridge" *> `$null
-& netsh.exe advfirewall firewall delete rule name="Homebridge (Node.js)" *> `$null
-& netsh.exe advfirewall firewall delete rule name="Homebridge mDNS (UDP 5353)" *> `$null
-& netsh.exe advfirewall firewall delete rule name="Homebridge HomeKit (Local Wi-Fi)" *> `$null
-& netsh.exe advfirewall firewall add rule name="Homebridge (Node.js)" dir=in action=allow program="$nodeExe" remoteip=localsubnet profile=any enable=yes | Out-Null
-& netsh.exe advfirewall firewall add rule name="Homebridge mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 remoteip=localsubnet profile=any enable=yes | Out-Null
-& netsh.exe advfirewall firewall add rule name="Homebridge HomeKit (Local Wi-Fi)" dir=in action=allow protocol=TCP localport=51000-59999,8581 remoteip=localsubnet profile=any enable=yes | Out-Null
-
-`$svc = Get-Service -Name 'Homebridge' -ErrorAction SilentlyContinue
-if (`$svc -and `$svc.Status -ne 'Stopped') {
-  Stop-Service -Name 'Homebridge' -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Seconds 1
+if (Test-IsAdmin -and (Test-Path -LiteralPath $storageDir)) {
+  $svc = Get-Service -Name 'Homebridge' -ErrorAction SilentlyContinue
+  if ($svc -and $svc.Status -ne 'Stopped') {
+    Stop-Service -Name 'Homebridge' -Force -ErrorAction SilentlyContinue
+  }
 }
 
 Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
-  Where-Object { `$_.CommandLine -like '*hb-service.js*' -or `$_.CommandLine -like '*windows-standby-valve.cjs*' } |
-  ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Where-Object { $_.CommandLine -like '*hb-service.js*' -or $_.CommandLine -like '*windows-standby-valve.cjs*' -or $_.CommandLine -like '*childBridgeFork.js*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 1
 
-if (-not `$svc) {
-  & '$escapedNode' $caFlagLiteral '$escapedHbService' install -U '$escapedStorage'
-  Stop-Service -Name 'Homebridge' -Force -ErrorAction SilentlyContinue
-  Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { `$_.CommandLine -like '*hb-service.js*' } |
-    ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }
-  Start-Sleep -Seconds 1
-}
+$vbsNode = $nodeExe.Replace('"', '""')
+$vbsValve = $valveScriptFile.Replace('"', '""')
+$vbsScript = $hbServiceJs.Replace('"', '""')
+$vbsStorage = $storageDir.Replace('"', '""')
+$vbsMods = $globalModules.Replace('"', '""')
+$vbsCaArg = if ($useSystemCa) { '--use-system-ca ' } else { '' }
 
-`$svc = Get-Service -Name 'Homebridge' -ErrorAction SilentlyContinue
-if (-not `$svc) {
-  throw 'Homebridge Windows Service was not registered.'
-}
-
-`$regParams = 'HKLM:\SYSTEM\CurrentControlSet\Services\Homebridge\Parameters'
-if (Test-Path -LiteralPath `$regParams) {
-  Set-ItemProperty -LiteralPath `$regParams -Name 'Application' -Value '$escapedNode'
-  Set-ItemProperty -LiteralPath `$regParams -Name 'AppParameters' -Value '$escapedAppParams'
-  Set-ItemProperty -LiteralPath `$regParams -Name 'AppDirectory' -Value '$escapedStorage'
-  `$extraEnv = @(
-    'UIX_STORAGE_PATH=$escapedStorage',
-    'UIX_CUSTOM_PLUGIN_PATH=$escapedGlobalModules',
-    'NODE_PATH=$escapedGlobalModules',
-    'NPM_CONFIG_PREFIX=$escapedNpmPrefix',
-    'APPDATA=$escapedAppData',
-    'LOCALAPPDATA=$escapedLocalAppData',
-    'USERPROFILE=$escapedUserProfile',
-    'HB_SERVICE_JS=$escapedHbService'
-  )
-  if ($useSystemCaLiteral) {
-    `$extraEnv += 'NODE_USE_SYSTEM_CA=1'
-    `$extraEnv += 'NODE_OPTIONS=--use-system-ca'
-  }
-  Set-ItemProperty -LiteralPath `$regParams -Name 'AppEnvironmentExtra' -Type MultiString -Value `$extraEnv
-}
-
-Start-Service -Name 'Homebridge'
-for (`$w = 0; `$w -lt 10; `$w++) {
-  `$svc = Get-Service -Name 'Homebridge' -ErrorAction SilentlyContinue
-  if (`$svc -and `$svc.Status -eq 'Running') { break }
-  Start-Sleep -Seconds 1
-}
-if (-not `$svc -or `$svc.Status -ne 'Running') {
-  throw "Homebridge service did not reach Running state (current: `$(`$svc.Status))."
-}
-"@
-
-try {
-  Write-Host ""
-  Write-Host "-> IMPORTANT: Click 'Yes' on the Windows UAC popup so Windows Firewall lets your iPhone connect to all 15 devices (prevents 'No Response' on iPhone)!" -ForegroundColor Yellow
-  Write-Host "-> Registering Homebridge Standby Valve Windows Service & local Wi-Fi firewall rule..."
-  if (Test-IsAdmin) {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $adminHelper
-    if ($LASTEXITCODE -ne 0) { throw "Admin helper exited with code $LASTEXITCODE" }
-  } else {
-    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $adminHelper) -Verb RunAs -Wait -PassThru
-    if ($proc.ExitCode -ne 0) { throw "Admin helper exited with code $($proc.ExitCode)" }
-  }
-  if ($startupVbs -and (Test-Path -LiteralPath $startupVbs -ErrorAction SilentlyContinue)) {
-    Remove-Item -LiteralPath $startupVbs -Force -ErrorAction SilentlyContinue
-  }
-  Unregister-ScheduledTask -TaskName 'Homebridge-AutoStart' -Confirm:$false -ErrorAction SilentlyContinue
-  Write-Host "-> Registered MacBook-First Standby Valve Service (auto-runs on Windows boot)!" -ForegroundColor Green
-} catch {
-  Write-Host "-> Administrator service setup skipped ($($_.Exception.Message)); enabling user-mode Standby Valve instead..." -ForegroundColor Yellow
-
-  Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like '*hb-service.js*' -or $_.CommandLine -like '*windows-standby-valve.cjs*' } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  Start-Sleep -Seconds 1
-
-  $vbsNode = $nodeExe.Replace('"', '""')
-  $vbsValve = $valveScriptFile.Replace('"', '""')
-  $vbsScript = $hbServiceJs.Replace('"', '""')
-  $vbsStorage = $storageDir.Replace('"', '""')
-  $vbsMods = $globalModules.Replace('"', '""')
-  $vbsCaArg = if ($useSystemCa) { '--use-system-ca ' } else { '' }
-
-  $autoStartRegistered = $false
-  if ($startupVbs) {
-    try {
-      New-Item -ItemType Directory -Path (Split-Path -Parent $startupVbs) -Force -ErrorAction SilentlyContinue | Out-Null
-      $vbsContent = @"
+$autoStartRegistered = $false
+if ($startupVbs) {
+  try {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $startupVbs) -Force -ErrorAction SilentlyContinue | Out-Null
+    $vbsContent = @"
 Set shell = CreateObject("WScript.Shell")
 shell.Run """$vbsNode"" $vbsCaArg""$vbsValve"" ""$vbsScript"" ""$vbsStorage"" ""$vbsMods""", 0, False
 "@
-      Set-Content -LiteralPath $startupVbs -Encoding ASCII -Value $vbsContent
-      $autoStartRegistered = $true
-      Write-Host "-> Added Windows Startup Standby Valve ($startupVbs)." -ForegroundColor Green
-    } catch {}
-  }
+    Set-Content -LiteralPath $startupVbs -Encoding ASCII -Value $vbsContent
+    $autoStartRegistered = $true
+    Write-Host "-> Configured automatic Windows Startup Standby Valve ($startupVbs)." -ForegroundColor Green
+  } catch {}
+}
 
-  if (-not $autoStartRegistered) {
-    try {
-      $taskArgs = @()
-      if ($useSystemCa) { $taskArgs += '--use-system-ca' }
-      $taskArgs += @("`"$valveScriptFile`"", "`"$hbServiceJs`"", "`"$storageDir`"", "`"$globalModules`"")
-      $action = New-ScheduledTaskAction -Execute $nodeExe -Argument ($taskArgs -join ' ')
-      $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-      $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
-      Register-ScheduledTask -TaskName 'Homebridge-AutoStart' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-      $autoStartRegistered = $true
-      Write-Host "-> Registered user logon Scheduled Task (Homebridge-AutoStart) for Standby Valve." -ForegroundColor Green
-    } catch {
-      Write-Host "-> Starting MacBook-First Standby Valve in the background for this session..." -ForegroundColor Yellow
-    }
-  }
+if (-not $autoStartRegistered) {
+  try {
+    $taskArgs = @()
+    if ($useSystemCa) { $taskArgs += '--use-system-ca' }
+    $taskArgs += @("`"$valveScriptFile`"", "`"$hbServiceJs`"", "`"$storageDir`"", "`"$globalModules`"")
+    $action = New-ScheduledTaskAction -Execute $nodeExe -Argument ($taskArgs -join ' ')
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+    Register-ScheduledTask -TaskName 'Homebridge-AutoStart' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+    $autoStartRegistered = $true
+    Write-Host "-> Configured user logon Scheduled Task (Homebridge-AutoStart) for Standby Valve." -ForegroundColor Green
+  } catch {}
+}
 
-  $bgArgs = @()
-  if ($useSystemCa) { $bgArgs += '--use-system-ca' }
-  $bgArgs += @($valveScriptFile, $hbServiceJs, $storageDir, $globalModules)
-  if ($useSystemCa) { $env:NODE_USE_SYSTEM_CA = '1' }
+$bgArgs = @()
+if ($useSystemCa) { $bgArgs += '--use-system-ca' }
+$bgArgs += @($valveScriptFile, $hbServiceJs, $storageDir, $globalModules)
+$launchedDetached = $false
+try {
+  $quotedBgArgs = ($bgArgs | ForEach-Object { if ($_ -match '\s') { "`"$($_.Replace('"', '\"'))`"" } else { $_ } }) -join ' '
+  $cimCmdLine = "`"$nodeExe`" $quotedBgArgs"
+  $startupCfg = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly
+  $startupCfg.ShowWindow = [uint16]0
+  $cimRes = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cimCmdLine; ProcessStartupInformation = $startupCfg } -ErrorAction Stop
+  if ($cimRes.ReturnValue -eq 0 -and $cimRes.ProcessId) { $launchedDetached = $true }
+} catch {}
+if (-not $launchedDetached) {
   Start-Process -FilePath $nodeExe -ArgumentList $bgArgs -WindowStyle Hidden | Out-Null
-  Write-Host "   Note: if your iPhone cannot discover Homebridge over Wi-Fi, allow node.exe through Windows Firewall on Private/Domain networks." -ForegroundColor Yellow
-} finally {
-  Remove-Item -LiteralPath $adminHelper -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "-> Checking MacBook Pro primary status & waiting for http://localhost:8581 ..."
@@ -1830,7 +1793,8 @@ Start-Process 'http://localhost:8581'
 
 Write-Host ""
 Write-Host "Quick Reference (MacBook Primary <-> Windows Secondary):" -ForegroundColor Cyan
-Write-Host "  1. Zero-QR Sync: Already automated over Wi-Fi! (Rerun start-windows.cmd anytime while MacBook is open to re-sync.)"
+Write-Host "  1. Zero-QR & Zero-MacBook Touch: Windows keeps your pairing locally—you never need to touch your MacBook again!"
+Write-Host "     (Only if you add brand-new TELUS sensors later, run: powershell -ExecutionPolicy Bypass -File start-windows.ps1 -ResyncFromMac)"
 Write-Host "  2. Test Windows directly: Close MacBook lid (or run 'sudo hb-service stop' on Mac), wait ~30s, then check"
 Write-Host "     the Accessories tab in http://localhost:8581 on Windows—all 15 TELUS devices load with no second QR scan!"
 Write-Host "  3. Switch back to MacBook: Just open your MacBook Pro (Windows Valve auto-stops Windows in ~10s),"
