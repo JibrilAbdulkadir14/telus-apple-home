@@ -54,7 +54,9 @@ What [start-windows.ps1](start-windows.ps1) does automatically:
 | **Doors, Windows & Locks** | Front Door Lock, Front Door, Garage Door, Patio Door, Washroom Window | `homebridge-node-alarm-dot-com` |
 | **Climate & Safety** | Home Thermostat, Living Room & Basement Motion, Upstairs Smoke, Basement CO | `homebridge-node-alarm-dot-com` |
 | **Camera / Doorbell Alerts** | Front Doorbell (`ADC-VDB105`), Backyard & Garage (`ADC-V723` / `ADC-V722W`), Panel Camera | Motion / doorbell event triggers via `homebridge-node-alarm-dot-com`; see [cameras.md](cameras.md) for live video options |
-| **Smart TVs & Other Brands** | LG webOS, Samsung Tizen, Sony/Google TV, Roku, Govee, Kasa/Tapo, Vacuums, etc. | Install verified plugins in `http://localhost:8581` -> **Plugins** (enable **Child Bridge** per brand; add TVs in Apple Home via **+ > Add Accessory > More Options...**) |
+| **Sony Bravia TVs (Multi-TV)** | Power, Volume, HDMI Inputs, Apps (`Netflix`, `YouTube`, `Prime Video`, `Disney+`, `Apple TV`), iOS Control Center Remote | Auto-discovered on Wi-Fi via `homebridge-bravia-enhanced` in its own isolated **Sony Bravia TV Bridge** (`http://localhost:8999`) |
+| **Dyson Smart Home** | Air Purifiers, Fans, Heaters & Humidifiers (`Pure Cool`, `Hot+Cool`, `Humidify+Cool`, `Big+Quiet`), Air Quality & Humidity | `homebridge-dyson-pure-cool` (`v2.12+`) in its own isolated **Dyson Smart Home Bridge** (2FA wizard at `http://localhost:48000`) |
+| **Other Smart Brands** | LG webOS, Samsung Tizen, Roku, Govee, Kasa/Tapo, Vacuums, etc. | Install verified plugins in `http://localhost:8581` -> **Plugins** (enable **Child Bridge** per brand so TELUS Security stays 100% isolated) |
 
 ---
 

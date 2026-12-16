@@ -6,6 +6,8 @@ export const ALLOW_SCRIPTS_ARG =
   '--allow-scripts=homebridge-config-ui-x,@homebridge/node-pty-prebuilt-multiarch,macos-temperature-sensor,osx-temperature-sensor';
 export const ALARMDOTCOM_PLUGIN = 'homebridge-node-alarm-dot-com';
 export const QOLSYS_PLUGIN = 'homebridge-qolsys';
+export const SONY_BRAVIA_PLUGIN = 'homebridge-bravia-enhanced';
+export const DYSON_PLUGIN = 'homebridge-dyson-pure-cool';
 export const FIREWALL_RULE_NAME = 'Homebridge (Node.js)';
 
 const VIRTUAL_NAME_PREFIX =
@@ -678,4 +680,119 @@ export function healCachedAccessoriesList(accessories) {
     }
   }
   return { changed, accessories };
+}
+
+export const DEFAULT_BRAVIA_APPS = [
+  { title: 'Netflix' },
+  { title: 'YouTube' },
+  { title: 'Prime Video' },
+  { title: 'Disney' },
+  { title: 'Apple TV' },
+  { title: 'Spotify' }
+];
+
+export function mergeSmartHomePlatforms(configObj, { discoveredSonyTvs = [], makeMac, makePort }) {
+  if (!configObj || typeof configObj !== 'object' || Array.isArray(configObj)) {
+    throw new Error('Homebridge config must be a JSON object.');
+  }
+  const platforms = Array.isArray(configObj.platforms) ? [...configObj.platforms] : [];
+
+  // 1. Sony Bravia TVs (BraviaPlatform) — isolated in its own Child Bridge so Alarm.com is never affected.
+  let braviaIdx = platforms.findIndex(p => p && p.platform === 'BraviaPlatform');
+  const existingBravia = braviaIdx >= 0 ? platforms[braviaIdx] : null;
+  const existingTvs = Array.isArray(existingBravia?.tvs) ? existingBravia.tvs.map(t => ({ ...t })) : [];
+
+  const usedPorts = new Set(existingTvs.map(t => Number(t?.serverPort)).filter(n => Number.isInteger(n) && n > 0));
+  const usedNames = new Set(existingTvs.map(t => String(t?.name || '').toLowerCase()).filter(Boolean));
+  const nextServerPort = () => {
+    let p = 8999;
+    while (usedPorts.has(p)) p--;
+    usedPorts.add(p);
+    return p;
+  };
+  const normMac = m => {
+    const h = String(m || '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+    return h.length === 12 ? h.match(/.{2}/g).join(':') : '';
+  };
+
+  for (const d of discoveredSonyTvs) {
+    if (!d || !d.ip) continue;
+    const dMac = normMac(d.mac);
+    const match = existingTvs.find(
+      t => t.ip === d.ip || (dMac && normMac(t.mac) === dMac)
+    );
+    if (match) {
+      match.ip = d.ip;
+      if (dMac && !match.mac) match.mac = dMac;
+      if (!match.serverPort) match.serverPort = nextServerPort();
+      if (match.externalaccessory === undefined) match.externalaccessory = true;
+    } else {
+      let baseName = String(d.name || d.modelName || 'Sony Bravia TV').trim() || 'Sony Bravia TV';
+      let finalName = baseName;
+      let suffix = 2;
+      while (usedNames.has(finalName.toLowerCase())) {
+        finalName = `${baseName} ${suffix++}`;
+      }
+      usedNames.add(finalName.toLowerCase());
+      const tvEntry = {
+        name: finalName,
+        ip: d.ip,
+        serverPort: nextServerPort(),
+        externalaccessory: true,
+        soundoutput: 'speaker',
+        sources: ['extInput:hdmi'],
+        applications: DEFAULT_BRAVIA_APPS.map(a => ({ ...a })),
+        maxInputSources: 40
+      };
+      if (dMac) tvEntry.mac = dMac;
+      existingTvs.push(tvEntry);
+    }
+  }
+
+  const braviaBlock = {
+    name: existingBravia?.name || 'Sony Bravia TV',
+    platform: 'BraviaPlatform',
+    autoscan: existingBravia?.autoscan !== false,
+    ...(existingBravia || {}),
+    tvs: existingTvs,
+    _bridge: existingBravia?._bridge || {
+      username: makeMac(),
+      port: makePort(),
+      name: 'Sony Bravia TV Bridge'
+    }
+  };
+  braviaBlock.autoscan = existingBravia?.autoscan !== false;
+  if (braviaIdx >= 0) {
+    platforms[braviaIdx] = braviaBlock;
+  } else {
+    platforms.push(braviaBlock);
+  }
+
+  // 2. Dyson Wi-Fi Purifiers / Fans / Heaters (DysonPureCoolPlatform) — isolated in its own Child Bridge.
+  let dysonIdx = platforms.findIndex(p => p && p.platform === 'DysonPureCoolPlatform');
+  const existingDyson = dysonIdx >= 0 ? platforms[dysonIdx] : null;
+  const dysonBlock = {
+    name: existingDyson?.name || 'Dyson',
+    platform: 'DysonPureCoolPlatform',
+    devices: Array.isArray(existingDyson?.devices) ? existingDyson.devices : [],
+    updateInterval: existingDyson?.updateInterval || 60000,
+    credentialsGeneratorPort: existingDyson?.credentialsGeneratorPort || 48000,
+    ...(existingDyson || {}),
+    _bridge: existingDyson?._bridge || {
+      username: makeMac(),
+      port: makePort(),
+      name: 'Dyson Smart Home Bridge'
+    }
+  };
+  if (!Array.isArray(dysonBlock.devices)) dysonBlock.devices = [];
+  if (dysonIdx >= 0) {
+    platforms[dysonIdx] = dysonBlock;
+  } else {
+    platforms.push(dysonBlock);
+  }
+
+  return {
+    ...configObj,
+    platforms
+  };
 }

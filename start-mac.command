@@ -70,6 +70,23 @@ if [[ ! -d "$NPM_GLOBAL_MODULES/homebridge-qolsys" ]]; then
   sudo npm install -g --ignore-scripts homebridge-qolsys </dev/tty
 fi
 
+if [[ ! -d "$NPM_GLOBAL_MODULES/homebridge-bravia-enhanced" ]]; then
+  echo "-> Installing Sony Bravia TV Homebridge plugin (isolated Child Bridge)..."
+  sudo npm install -g homebridge-bravia-enhanced@latest </dev/tty
+fi
+
+NEED_DYSON="1"
+if [[ -f "$NPM_GLOBAL_MODULES/homebridge-dyson-pure-cool/package.json" ]]; then
+  DYSON_VER="$(node -p 'try { require(process.argv[1]).version } catch { "" }' "$NPM_GLOBAL_MODULES/homebridge-dyson-pure-cool/package.json")"
+  if [[ "$DYSON_VER" != "2.8.2" && -n "$DYSON_VER" ]]; then
+    NEED_DYSON="0"
+  fi
+fi
+if [[ "$NEED_DYSON" == "1" ]]; then
+  echo "-> Installing Dyson Smart Home Homebridge v2 plugin (isolated Child Bridge)..."
+  sudo npm install -g homebridge-dyson-pure-cool@latest </dev/tty
+fi
+
 STORAGE_DIR="$HOME/.homebridge"
 CONFIG_FILE="$STORAGE_DIR/config.json"
 mkdir -p "$STORAGE_DIR"
@@ -293,6 +310,229 @@ if [[ "$HAS_ADC" == "0" ]] && [[ -r /dev/tty ]]; then
   fi
 fi
 
+echo "-> Scanning home Wi-Fi for Sony Bravia TVs & configuring isolated Sony/Dyson Child Bridges (zero touch to TELUS/Alarm.com)..."
+CONFIG_FILE="$CONFIG_FILE" node -e '
+const { execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const dgram = require("node:dgram");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+
+const file = process.env.CONFIG_FILE;
+const hex = () => crypto.randomInt(0, 256).toString(16).toUpperCase().padStart(2, "0");
+const makeMac = () => ["0E", hex(), hex(), hex(), hex(), hex()].join(":");
+const makePin = () => {
+  const raw = String(crypto.randomInt(10000000, 100000000));
+  return `${raw.slice(0, 3)}-${raw.slice(3, 5)}-${raw.slice(5)}`;
+};
+
+function getPrimaryLanIp() {
+  const skip = /^(?:lo|utun|awdl|llw|bridge|docker|veth|tun|tap|wg|gif|stf|vmnet)/i;
+  for (const [name, addrs] of Object.entries(os.networkInterfaces() || {})) {
+    if (skip.test(name)) continue;
+    const v4 = (addrs || []).find(a => (a.family === "IPv4" || a.family === 4) && !a.internal && !a.address.startsWith("169.254."));
+    if (v4 && v4.address !== "192.168.56.1") return v4.address;
+  }
+  return "";
+}
+
+function browseCastNames(localIp) {
+  return new Promise(resolve => {
+    const names = new Map();
+    if (!localIp) return resolve(names);
+    const h = Buffer.alloc(12);
+    h.writeUInt16BE(0x2244, 0);
+    h.writeUInt16BE(1, 4);
+    const parts = [h];
+    for (const lbl of ["_googlecast", "_tcp", "local"]) {
+      const b = Buffer.from(lbl, "ascii");
+      parts.push(Buffer.from([b.length]), b);
+    }
+    parts.push(Buffer.from([0]));
+    const t = Buffer.alloc(4);
+    t.writeUInt16BE(12, 0);
+    t.writeUInt16BE(0x8001, 2);
+    parts.push(t);
+    const pkt = Buffer.concat(parts);
+
+    const sock = dgram.createSocket({ type: "udp4", reuseAddr: true });
+    sock.on("error", () => {});
+    sock.on("message", (msg, rinfo) => {
+      const txt = msg.toString("latin1");
+      const m = txt.match(/fn=([^\x00-\x1f]+)/);
+      if (m && m[1] && rinfo?.address) names.set(rinfo.address, m[1].trim());
+    });
+    sock.bind(0, localIp, () => {
+      try { sock.send(pkt, 5353, "224.0.0.251"); } catch {}
+    });
+    setTimeout(() => { try { sock.close(); } catch {} resolve(names); }, 1200);
+  });
+}
+
+function probeSony(ip) {
+  return new Promise(resolve => {
+    const body = JSON.stringify({ id: 1, method: "getInterfaceInformation", version: "1.0", params: [] });
+    let done = false;
+    const finish = val => { if (!done) { done = true; resolve(val); } };
+    const req = http.request({
+      host: ip,
+      port: 80,
+      path: "/sony/system",
+      method: "POST",
+      timeout: 1000,
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
+    }, res => {
+      if (res.statusCode !== 200) { res.resume(); return finish(null); }
+      let data = "";
+      res.setEncoding("utf8");
+      res.on("data", c => { if (data.length < 4096) data += c; });
+      res.on("end", () => {
+        try {
+          const j = JSON.parse(data);
+          const r = j?.result?.[0];
+          if (r && r.productCategory === "tv") return finish({ ip, modelName: r.modelName || "Sony Bravia TV" });
+        } catch {}
+        finish(null);
+      });
+    });
+    req.on("timeout", () => { req.destroy(); finish(null); });
+    req.on("error", () => finish(null));
+    req.write(body);
+    req.end();
+  });
+}
+
+function lookupMac(ip) {
+  try {
+    const out = execFileSync("arp", ["-n", ip], { encoding: "utf8", timeout: 1500, stdio: ["ignore", "pipe", "ignore"] });
+    const m = out.match(/([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})/);
+    if (m) return m[1].split(":").map(x => x.padStart(2, "0").toUpperCase()).join(":");
+  } catch {}
+  return "";
+}
+
+(async () => {
+  const localIp = getPrimaryLanIp();
+  const castNames = await browseCastNames(localIp);
+  const discovered = [];
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(localIp)) {
+    const prefix = localIp.split(".").slice(0, 3).join(".");
+    const ips = [];
+    for (let i = 2; i <= 254; i++) {
+      const cand = `${prefix}.${i}`;
+      if (cand !== localIp) ips.push(cand);
+    }
+    for (let i = 0; i < ips.length; i += 45) {
+      const found = await Promise.all(ips.slice(i, i + 45).map(probeSony));
+      for (const item of found) {
+        if (item) {
+          item.name = castNames.get(item.ip) || item.modelName || "Sony Bravia TV";
+          item.mac = lookupMac(item.ip);
+          discovered.push(item);
+        }
+      }
+    }
+  }
+
+  let cfg = {};
+  if (fs.existsSync(file)) {
+    cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+  }
+  const mainMac = cfg.bridge?.username || makeMac();
+  const suffix = mainMac.slice(-5).replace(":", "");
+  cfg.bridge = {
+    name: cfg.bridge?.name || `Homebridge ${suffix}`,
+    username: mainMac,
+    port: cfg.bridge?.port || 51826,
+    pin: cfg.bridge?.pin || makePin(),
+    ...cfg.bridge,
+    advertiser: "ciao"
+  };
+  cfg.accessories = Array.isArray(cfg.accessories) ? cfg.accessories : [];
+  cfg.platforms = Array.isArray(cfg.platforms) ? cfg.platforms : [];
+  if (!cfg.platforms.some(p => p && p.platform === "config")) {
+    cfg.platforms.push({ name: "Config", port: 8581, platform: "config" });
+  }
+
+  // Merge Sony Bravia TVs in isolated Child Bridge (never modifies Alarmdotcom).
+  const defaultApps = [{ title: "Netflix" }, { title: "YouTube" }, { title: "Prime Video" }, { title: "Disney" }, { title: "Apple TV" }, { title: "Spotify" }];
+  let bIdx = cfg.platforms.findIndex(p => p && p.platform === "BraviaPlatform");
+  const prevB = bIdx >= 0 ? cfg.platforms[bIdx] : null;
+  const tvs = Array.isArray(prevB?.tvs) ? prevB.tvs : [];
+  const usedPorts = new Set(tvs.map(t => Number(t?.serverPort)).filter(n => Number.isInteger(n) && n > 0));
+  const usedNames = new Set(tvs.map(t => String(t?.name || "").toLowerCase()).filter(Boolean));
+  const nextPort = () => { let p = 8999; while (usedPorts.has(p)) p--; usedPorts.add(p); return p; };
+  const normMac = m => { const h = String(m || "").replace(/[^0-9a-fA-F]/g, "").toUpperCase(); return h.length === 12 ? h.match(/.{2}/g).join(":") : ""; };
+
+  for (const d of discovered) {
+    const dMac = normMac(d.mac);
+    const hit = tvs.find(t => t.ip === d.ip || (dMac && normMac(t.mac) === dMac));
+    if (hit) {
+      hit.ip = d.ip;
+      if (dMac && !hit.mac) hit.mac = dMac;
+      if (!hit.serverPort) hit.serverPort = nextPort();
+      if (hit.externalaccessory === undefined) hit.externalaccessory = true;
+    } else {
+      let nm = String(d.name || "Sony Bravia TV").trim() || "Sony Bravia TV";
+      let k = 2;
+      const base = nm;
+      while (usedNames.has(nm.toLowerCase())) nm = `${base} ${k++}`;
+      usedNames.add(nm.toLowerCase());
+      const entry = {
+        name: nm,
+        ip: d.ip,
+        serverPort: nextPort(),
+        externalaccessory: true,
+        soundoutput: "speaker",
+        sources: ["extInput:hdmi"],
+        applications: defaultApps,
+        maxInputSources: 40
+      };
+      if (dMac) entry.mac = dMac;
+      tvs.push(entry);
+      console.log(`   + Discovered Sony Bravia TV: "${nm}" (${d.ip})`);
+    }
+  }
+
+  const braviaBlock = {
+    name: prevB?.name || "Sony Bravia TV",
+    platform: "BraviaPlatform",
+    ...(prevB || {}),
+    autoscan: prevB?.autoscan !== false,
+    tvs,
+    _bridge: prevB?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: "Sony Bravia TV Bridge"
+    }
+  };
+  if (bIdx >= 0) cfg.platforms[bIdx] = braviaBlock; else cfg.platforms.push(braviaBlock);
+
+  // Merge Dyson Pure Cool in isolated Child Bridge (never modifies Alarmdotcom).
+  let dIdx = cfg.platforms.findIndex(p => p && p.platform === "DysonPureCoolPlatform");
+  const prevD = dIdx >= 0 ? cfg.platforms[dIdx] : null;
+  const dysonBlock = {
+    name: prevD?.name || "Dyson",
+    platform: "DysonPureCoolPlatform",
+    devices: Array.isArray(prevD?.devices) ? prevD.devices : [],
+    updateInterval: prevD?.updateInterval || 60000,
+    credentialsGeneratorPort: prevD?.credentialsGeneratorPort || 48000,
+    ...(prevD || {}),
+    _bridge: prevD?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: "Dyson Smart Home Bridge"
+    }
+  };
+  if (!Array.isArray(dysonBlock.devices)) dysonBlock.devices = [];
+  if (dIdx >= 0) cfg.platforms[dIdx] = dysonBlock; else cfg.platforms.push(dysonBlock);
+
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + "\n", { mode: 0o600 });
+})();
+'
+chmod 600 "$CONFIG_FILE" 2>/dev/null || true
+
 TARGET_USER="${SUDO_USER:-$USER}"
 PLIST="/Library/LaunchDaemons/com.homebridge.server.plist"
 if [[ ! -f "$PLIST" ]]; then
@@ -320,4 +560,6 @@ open "http://localhost:8581"
 
 echo ""
 echo "Done! Homebridge is running on http://localhost:8581"
-echo "In Homebridge UI -> Plugins -> Bridge Settings (wrench icon), scan the Child Bridge QR code with Apple Home on your iPhone!"
+echo "  - TELUS Security: Child Bridge QR in Homebridge UI -> Plugins -> TELUS Security -> Bridge Settings"
+echo "  - Sony Bravia TVs: Pair PIN & discover more TVs at http://localhost:8999 (then Apple Home -> + -> Add Accessory -> More Options)"
+echo "  - Dyson Wi-Fi Fan/Purifier: Generate 2FA device credentials once at http://localhost:48000"

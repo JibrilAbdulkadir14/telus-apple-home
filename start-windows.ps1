@@ -186,6 +186,26 @@ if (-not (Test-Path -LiteralPath (Join-Path $globalModules 'homebridge-qolsys'))
   if ($LASTEXITCODE -ne 0) { throw "Failed to install homebridge-qolsys." }
 }
 
+if (-not (Test-Path -LiteralPath (Join-Path $globalModules 'homebridge-bravia-enhanced'))) {
+  Write-Host "-> Installing Sony Bravia TV Homebridge plugin (isolated Child Bridge)..."
+  & $nodeExe $npmCli install -g homebridge-bravia-enhanced@latest
+  if ($LASTEXITCODE -ne 0) { throw "Failed to install homebridge-bravia-enhanced." }
+}
+
+$dysonPkgJson = Join-Path $globalModules 'homebridge-dyson-pure-cool\package.json'
+$needDyson = $true
+if (Test-Path -LiteralPath $dysonPkgJson) {
+  try {
+    $dVer = [string]((Get-Content -LiteralPath $dysonPkgJson -Raw | ConvertFrom-Json).version)
+    if ($dVer -and $dVer -ne '2.8.2') { $needDyson = $false }
+  } catch {}
+}
+if ($needDyson) {
+  Write-Host "-> Installing Dyson Smart Home Homebridge v2 plugin (isolated Child Bridge)..."
+  & $nodeExe $npmCli install -g homebridge-dyson-pure-cool@latest
+  if ($LASTEXITCODE -ne 0) { throw "Failed to install homebridge-dyson-pure-cool." }
+}
+
 $adcPkgDir = Join-Path $globalModules 'homebridge-node-alarm-dot-com'
 if (Test-Path -LiteralPath (Join-Path $adcPkgDir 'dist')) {
   Write-Host "-> Applying TELUS camera motion/vehicle alert & Celsius thermostat patch..."
@@ -547,6 +567,8 @@ function Restore-HomebridgeBackupArchive {
               Write-Host "-> Installing plugin '$pName' from MacBook backup..."
               if ($pName -eq 'homebridge-qolsys') {
                 & $nodeExe $npmCli install -g --ignore-scripts $pName
+              } elseif ($pName -eq 'homebridge-dyson-pure-cool') {
+                & $nodeExe $npmCli install -g 'homebridge-dyson-pure-cool@latest'
               } else {
                 & $nodeExe $npmCli install -g $pName
               }
@@ -1028,9 +1050,16 @@ $env:HB_GLOBAL_MODULES = $globalModules
 $env:HB_USE_SYSTEM_CA = if ($useSystemCa) { '1' } else { '0' }
 
 try {
+  Write-Host "-> Scanning home Wi-Fi for Sony Bravia TVs & configuring isolated Sony/Dyson Child Bridges (zero touch to TELUS/Alarm.com)..."
   $updateCfgScript = @'
-const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const dgram = require('node:dgram');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const pathMod = require('node:path');
+
 const file = process.env.HB_STORAGE_CONFIG;
 const startupFile = process.env.HB_STARTUP_OPTS;
 const iface = (process.env.HB_BIND_IFACE || '').trim();
@@ -1041,109 +1070,296 @@ const makePin = () => {
   return raw.slice(0, 3) + '-' + raw.slice(3, 5) + '-' + raw.slice(5);
 };
 
-let cfg = {};
-if (fs.existsSync(file)) {
-  const rawText = fs.readFileSync(file, 'utf8');
-  cfg = JSON.parse(rawText);
-}
-const mainMac = cfg.bridge?.username || makeMac();
-const suffix = mainMac.slice(-5).replace(':', '');
-cfg.bridge = {
-  ...(cfg.bridge && typeof cfg.bridge === 'object' ? cfg.bridge : {}),
-  name: cfg.bridge?.name || ('Homebridge ' + suffix),
-  username: mainMac,
-  port: cfg.bridge?.port || 51826,
-  pin: cfg.bridge?.pin || makePin(),
-  advertiser: 'ciao'
-};
-if (iface) cfg.bridge.bind = [iface];
-cfg.accessories = Array.isArray(cfg.accessories) ? cfg.accessories : [];
-cfg.platforms = Array.isArray(cfg.platforms) ? cfg.platforms : [];
-if (!cfg.platforms.some(p => p.platform === 'config')) {
-  cfg.platforms.push({ name: 'Config', port: 8581, platform: 'config' });
+function getPrimaryLanIp() {
+  const skipPrefix = /^(?:loopback|vethernet|virtualbox|vmware|utun|awdl|llw|bridge|docker|br-|veth|tailscale|tun|tap|wg|gif|stf|ap\d)/i;
+  const skipSub = /hyper-v|vpn|anyconnect|cisco|virtualbox|vmware|wsl|teredo|isatap|bluetooth/i;
+  for (const [raw, addrs] of Object.entries(os.networkInterfaces() || {})) {
+    const name = raw.trim();
+    if (!name || skipPrefix.test(name) || skipSub.test(name)) continue;
+    const v4 = (addrs || []).find(a => (a.family === 'IPv4' || a.family === 4) && !a.internal && !a.address.startsWith('169.254.'));
+    if (v4 && v4.address !== '192.168.56.1') return v4.address;
+  }
+  return '';
 }
 
-const user = (process.env.HB_ADC_USER || '').trim();
-if (user) {
-  cfg.platforms = cfg.platforms.filter(p => p.platform !== 'Alarmdotcom');
-  const mfa = (process.env.HB_ADC_MFA || '').trim();
-  const block = {
-    name: 'TELUS Security',
-    username: user,
-    password: process.env.HB_ADC_PASS || '',
-    useMFA: Boolean(mfa),
-    logLevel: 2,
-    platform: 'Alarmdotcom',
-    _bridge: {
-      username: makeMac(),
-      port: crypto.randomInt(52001, 59000),
-      name: 'TELUS Security Bridge'
+function browseCastNames(localIp) {
+  return new Promise(resolve => {
+    const names = new Map();
+    if (!localIp) return resolve(names);
+    const h = Buffer.alloc(12);
+    h.writeUInt16BE(0x2244, 0);
+    h.writeUInt16BE(1, 4);
+    const parts = [h];
+    for (const lbl of ['_googlecast', '_tcp', 'local']) {
+      const b = Buffer.from(lbl, 'ascii');
+      parts.push(Buffer.from([b.length]), b);
     }
+    parts.push(Buffer.from([0]));
+    const t = Buffer.alloc(4);
+    t.writeUInt16BE(12, 0);
+    t.writeUInt16BE(0x8001, 2);
+    parts.push(t);
+    const pkt = Buffer.concat(parts);
+
+    const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    sock.on('error', () => {});
+    sock.on('message', (msg, rinfo) => {
+      const txt = msg.toString('latin1');
+      const m = txt.match(/fn=([^\x00-\x1f]+)/);
+      if (m && m[1] && rinfo?.address) names.set(rinfo.address, m[1].trim());
+    });
+    sock.bind(0, localIp, () => {
+      try { sock.send(pkt, 5353, '224.0.0.251'); } catch {}
+    });
+    setTimeout(() => { try { sock.close(); } catch {} resolve(names); }, 1200);
+  });
+}
+
+function probeSony(ip) {
+  return new Promise(resolve => {
+    const body = JSON.stringify({ id: 1, method: 'getInterfaceInformation', version: '1.0', params: [] });
+    let done = false;
+    const finish = val => { if (!done) { done = true; resolve(val); } };
+    const req = http.request({
+      host: ip,
+      port: 80,
+      path: '/sony/system',
+      method: 'POST',
+      timeout: 1000,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
+    }, res => {
+      if (res.statusCode !== 200) { res.resume(); return finish(null); }
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', c => { if (data.length < 4096) data += c; });
+      res.on('end', () => {
+        try {
+          const j = JSON.parse(data);
+          const r = j?.result?.[0];
+          if (r && r.productCategory === 'tv') return finish({ ip, modelName: r.modelName || 'Sony Bravia TV' });
+        } catch {}
+        finish(null);
+      });
+    });
+    req.on('timeout', () => { req.destroy(); finish(null); });
+    req.on('error', () => finish(null));
+    req.write(body);
+    req.end();
+  });
+}
+
+function lookupMac(ip) {
+  try {
+    const out = execFileSync('arp.exe', ['-a', ip], { encoding: 'utf8', timeout: 1500, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const m = out.match(/([0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5})/);
+    if (m) return m[1].toUpperCase().replace(/-/g, ':');
+  } catch {}
+  return '';
+}
+
+(async () => {
+  const localIp = getPrimaryLanIp();
+  const castNames = await browseCastNames(localIp);
+  const discovered = [];
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(localIp)) {
+    const prefix = localIp.split('.').slice(0, 3).join('.');
+    const ips = [];
+    for (let i = 2; i <= 254; i++) {
+      const cand = prefix + '.' + i;
+      if (cand !== localIp) ips.push(cand);
+    }
+    for (let i = 0; i < ips.length; i += 45) {
+      const found = await Promise.all(ips.slice(i, i + 45).map(probeSony));
+      for (const item of found) {
+        if (item) {
+          item.name = castNames.get(item.ip) || item.modelName || 'Sony Bravia TV';
+          item.mac = lookupMac(item.ip);
+          discovered.push(item);
+        }
+      }
+    }
+  }
+
+  let cfg = {};
+  if (fs.existsSync(file)) {
+    const rawText = fs.readFileSync(file, 'utf8');
+    cfg = JSON.parse(rawText);
+  }
+  const mainMac = cfg.bridge?.username || makeMac();
+  const suffix = mainMac.slice(-5).replace(':', '');
+  cfg.bridge = {
+    ...(cfg.bridge && typeof cfg.bridge === 'object' ? cfg.bridge : {}),
+    name: cfg.bridge?.name || ('Homebridge ' + suffix),
+    username: mainMac,
+    port: cfg.bridge?.port || 51826,
+    pin: cfg.bridge?.pin || makePin(),
+    advertiser: 'ciao'
   };
-  if (mfa) block.mfaCookie = mfa;
-  cfg.platforms.push(block);
-} else {
-  for (const p of cfg.platforms) {
-    if (p && p.platform === 'Alarmdotcom' && !p._bridge) {
-      p._bridge = {
+  if (iface) cfg.bridge.bind = [iface];
+  cfg.accessories = Array.isArray(cfg.accessories) ? cfg.accessories : [];
+  cfg.platforms = Array.isArray(cfg.platforms) ? cfg.platforms : [];
+  if (!cfg.platforms.some(p => p && p.platform === 'config')) {
+    cfg.platforms.push({ name: 'Config', port: 8581, platform: 'config' });
+  }
+
+  const user = (process.env.HB_ADC_USER || '').trim();
+  if (user) {
+    cfg.platforms = cfg.platforms.filter(p => p.platform !== 'Alarmdotcom');
+    const mfa = (process.env.HB_ADC_MFA || '').trim();
+    const block = {
+      name: 'TELUS Security',
+      username: user,
+      password: process.env.HB_ADC_PASS || '',
+      useMFA: Boolean(mfa),
+      logLevel: 2,
+      platform: 'Alarmdotcom',
+      _bridge: {
         username: makeMac(),
         port: crypto.randomInt(52001, 59000),
         name: 'TELUS Security Bridge'
-      };
+      }
+    };
+    if (mfa) block.mfaCookie = mfa;
+    cfg.platforms.push(block);
+  } else {
+    for (const p of cfg.platforms) {
+      if (p && p.platform === 'Alarmdotcom' && !p._bridge) {
+        p._bridge = {
+          username: makeMac(),
+          port: crypto.randomInt(52001, 59000),
+          name: 'TELUS Security Bridge'
+        };
+      }
     }
   }
-}
-fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + '\n', 'utf8');
 
-let startup = { debugMode: false, keepOrphans: false, insecureMode: true, env: {} };
-if (fs.existsSync(startupFile)) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(startupFile, 'utf8'));
-    if (parsed && typeof parsed === 'object') {
-      startup = { ...startup, ...parsed, env: { ...(parsed.env || {}) } };
+  // Merge Sony Bravia TVs in isolated Child Bridge (never touches Alarmdotcom).
+  const defaultApps = [{ title: 'Netflix' }, { title: 'YouTube' }, { title: 'Prime Video' }, { title: 'Disney' }, { title: 'Apple TV' }, { title: 'Spotify' }];
+  let bIdx = cfg.platforms.findIndex(p => p && p.platform === 'BraviaPlatform');
+  const prevB = bIdx >= 0 ? cfg.platforms[bIdx] : null;
+  const tvs = Array.isArray(prevB?.tvs) ? prevB.tvs : [];
+  const usedPorts = new Set(tvs.map(t => Number(t?.serverPort)).filter(n => Number.isInteger(n) && n > 0));
+  const usedNames = new Set(tvs.map(t => String(t?.name || '').toLowerCase()).filter(Boolean));
+  const nextPort = () => { let p = 8999; while (usedPorts.has(p)) p--; usedPorts.add(p); return p; };
+  const normMac = m => { const h = String(m || '').replace(/[^0-9a-fA-F]/g, '').toUpperCase(); return h.length === 12 ? h.match(/.{2}/g).join(':') : ''; };
+
+  for (const d of discovered) {
+    const dMac = normMac(d.mac);
+    const hit = tvs.find(t => t.ip === d.ip || (dMac && normMac(t.mac) === dMac));
+    if (hit) {
+      hit.ip = d.ip;
+      if (dMac && !hit.mac) hit.mac = dMac;
+      if (!hit.serverPort) hit.serverPort = nextPort();
+      if (hit.externalaccessory === undefined) hit.externalaccessory = true;
+    } else {
+      let nm = String(d.name || 'Sony Bravia TV').trim() || 'Sony Bravia TV';
+      let k = 2;
+      const base = nm;
+      while (usedNames.has(nm.toLowerCase())) nm = base + ' ' + (k++);
+      usedNames.add(nm.toLowerCase());
+      const entry = {
+        name: nm,
+        ip: d.ip,
+        serverPort: nextPort(),
+        externalaccessory: true,
+        soundoutput: 'speaker',
+        sources: ['extInput:hdmi'],
+        applications: defaultApps,
+        maxInputSources: 40
+      };
+      if (dMac) entry.mac = dMac;
+      tvs.push(entry);
+      console.log('   + Discovered Sony Bravia TV: "' + nm + '" (' + d.ip + ')');
     }
-  } catch {}
-}
-startup.env.UIX_CUSTOM_PLUGIN_PATH = process.env.HB_GLOBAL_MODULES;
-startup.env.NODE_PATH = process.env.HB_GLOBAL_MODULES;
-if (process.env.HB_USE_SYSTEM_CA === '1') {
-  startup.env.NODE_USE_SYSTEM_CA = '1';
-  startup.env.NODE_OPTIONS = '--use-system-ca';
-}
-fs.writeFileSync(startupFile, JSON.stringify(startup, null, 4) + '\n', 'utf8');
+  }
 
-const pathMod = require('node:path');
-const accDir = pathMod.join(pathMod.dirname(file), 'accessories');
-if (fs.existsSync(accDir)) {
-  const toC = v => Math.min(38, Math.max(10, Math.round((((Number(v) - 32) * 5) / 9) * 2) / 2));
-  for (const f of fs.readdirSync(accDir)) {
-    if (!f.includes('cachedAccessories')) continue;
-    const fp = pathMod.join(accDir, f);
+  const braviaBlock = {
+    name: prevB?.name || 'Sony Bravia TV',
+    platform: 'BraviaPlatform',
+    ...(prevB || {}),
+    autoscan: prevB?.autoscan !== false,
+    tvs,
+    _bridge: prevB?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: 'Sony Bravia TV Bridge'
+    }
+  };
+  if (bIdx >= 0) cfg.platforms[bIdx] = braviaBlock; else cfg.platforms.push(braviaBlock);
+
+  // Merge Dyson Pure Cool in isolated Child Bridge (never touches Alarmdotcom).
+  let dIdx = cfg.platforms.findIndex(p => p && p.platform === 'DysonPureCoolPlatform');
+  const prevD = dIdx >= 0 ? cfg.platforms[dIdx] : null;
+  const dysonBlock = {
+    name: prevD?.name || 'Dyson',
+    platform: 'DysonPureCoolPlatform',
+    devices: Array.isArray(prevD?.devices) ? prevD.devices : [],
+    updateInterval: prevD?.updateInterval || 60000,
+    credentialsGeneratorPort: prevD?.credentialsGeneratorPort || 48000,
+    ...(prevD || {}),
+    _bridge: prevD?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: 'Dyson Smart Home Bridge'
+    }
+  };
+  if (!Array.isArray(dysonBlock.devices)) dysonBlock.devices = [];
+  if (dIdx >= 0) cfg.platforms[dIdx] = dysonBlock; else cfg.platforms.push(dysonBlock);
+
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + '\n', 'utf8');
+
+  let startup = { debugMode: false, keepOrphans: false, insecureMode: true, env: {} };
+  if (fs.existsSync(startupFile)) {
     try {
-      const list = JSON.parse(fs.readFileSync(fp, 'utf8'));
-      if (!Array.isArray(list)) continue;
-      let changed = false;
-      for (const acc of list) {
-        if (acc?.context && Number(acc.context.targetTemperature) > 38) {
-          acc.context.rawSetpointInF = true;
-          acc.context.targetTemperature = toC(acc.context.targetTemperature);
-          changed = true;
-        }
-        for (const s of acc?.services || []) {
-          for (const c of s?.characteristics || []) {
-            if (c?.displayName === 'Target Temperature' && Number(c.value) > 38) {
-              c.value = toC(c.value);
-              changed = true;
+      const parsed = JSON.parse(fs.readFileSync(startupFile, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        startup = { ...startup, ...parsed, env: { ...(parsed.env || {}) } };
+      }
+    } catch {}
+  }
+  startup.env.UIX_CUSTOM_PLUGIN_PATH = process.env.HB_GLOBAL_MODULES;
+  startup.env.NODE_PATH = process.env.HB_GLOBAL_MODULES;
+  if (process.env.HB_USE_SYSTEM_CA === '1') {
+    startup.env.NODE_USE_SYSTEM_CA = '1';
+    startup.env.NODE_OPTIONS = '--use-system-ca';
+  }
+  fs.writeFileSync(startupFile, JSON.stringify(startup, null, 4) + '\n', 'utf8');
+
+  const accDir = pathMod.join(pathMod.dirname(file), 'accessories');
+  if (fs.existsSync(accDir)) {
+    const toC = v => Math.min(38, Math.max(10, Math.round((((Number(v) - 32) * 5) / 9) * 2) / 2));
+    for (const f of fs.readdirSync(accDir)) {
+      if (!f.includes('cachedAccessories')) continue;
+      const fp = pathMod.join(accDir, f);
+      try {
+        const list = JSON.parse(fs.readFileSync(fp, 'utf8'));
+        if (!Array.isArray(list)) continue;
+        let changed = false;
+        for (const acc of list) {
+          if (acc?.context && Number(acc.context.targetTemperature) > 38) {
+            acc.context.rawSetpointInF = true;
+            acc.context.targetTemperature = toC(acc.context.targetTemperature);
+            changed = true;
+          }
+          for (const s of acc?.services || []) {
+            for (const c of s?.characteristics || []) {
+              if (c?.displayName === 'Target Temperature' && Number(c.value) > 38) {
+                c.value = toC(c.value);
+                changed = true;
+              }
             }
           }
         }
-      }
-      if (changed) fs.writeFileSync(fp, JSON.stringify(list), 'utf8');
-    } catch {}
+        if (changed) fs.writeFileSync(fp, JSON.stringify(list), 'utf8');
+      } catch {}
+    }
   }
-}
+})().catch(e => {
+  process.stderr.write(String(e?.stack || e) + '\n');
+  process.exit(1);
+});
 '@
-  Invoke-NodeCjs $updateCfgScript | Out-Null
+  Invoke-NodeCjs $updateCfgScript | Write-Host
 } finally {
   Remove-Item Env:\HB_STORAGE_CONFIG, Env:\HB_BIND_IFACE, Env:\HB_ADC_USER, Env:\HB_ADC_PASS, Env:\HB_ADC_MFA, Env:\HB_STARTUP_OPTS, Env:\HB_GLOBAL_MODULES, Env:\HB_USE_SYSTEM_CA -ErrorAction SilentlyContinue
 }
@@ -1679,7 +1895,7 @@ if ($hasHomeKitFw) {
     'netsh advfirewall firewall delete rule name="Homebridge HomeKit (Local Wi-Fi)" >nul 2>&1',
     "netsh advfirewall firewall add rule name=`"Homebridge (Node.js)`" dir=in action=allow program=`"$nodeExe`" remoteip=localsubnet profile=domain,private enable=yes",
     'netsh advfirewall firewall add rule name="Homebridge mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 remoteip=localsubnet profile=domain,private enable=yes',
-    'netsh advfirewall firewall add rule name="Homebridge HomeKit (Local Wi-Fi)" dir=in action=allow protocol=TCP localport=51000-59999,8581 remoteip=localsubnet profile=domain,private enable=yes'
+    'netsh advfirewall firewall add rule name="Homebridge HomeKit (Local Wi-Fi)" dir=in action=allow protocol=TCP localport=51000-59999,8581,8995-8999,48000 remoteip=localsubnet profile=domain,private enable=yes'
   ) -join ' & '
   try {
     if (Test-IsAdmin) {

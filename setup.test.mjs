@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   healCachedAccessoriesList,
   listAdapters,
+  mergeSmartHomePlatforms,
   mergeStartupOptions,
   parseCliArgs,
   PATCHED_CAMERA_HANDLER_JS,
@@ -177,4 +178,67 @@ test('TELUS plugin patches fix Fahrenheit setpoint No Response and camera WebSoc
   assert.equal(healed.changed, true);
   assert.equal(healed.accessories[0].context.targetTemperature, 23);
   assert.equal(healed.accessories[0].services[0].characteristics[0].value, 23);
+});
+
+test('mergeSmartHomePlatforms isolates Sony TVs and Dyson in separate Child Bridges without touching Alarmdotcom', () => {
+  let macSeq = 1;
+  let portSeq = 53001;
+  const makeMac = () => `0E:AA:BB:CC:DD:0${macSeq++}`;
+  const makePort = () => portSeq++;
+
+  const baseCfg = {
+    bridge: { name: 'Homebridge F5BF', username: '0E:DD:06:31:F5:BF', port: 51826, pin: '384-47-632' },
+    platforms: [
+      { name: 'Config', port: 8581, platform: 'config' },
+      {
+        name: 'TELUS Security',
+        platform: 'Alarmdotcom',
+        username: 'keep-user',
+        password: 'keep-password',
+        mfaCookie: 'keep-mfa',
+        _bridge: { username: '0E:12:1A:16:F9:AB', port: 56521, name: 'TELUS Security Bridge' }
+      }
+    ]
+  };
+
+  const merged1 = mergeSmartHomePlatforms(baseCfg, {
+    discoveredSonyTvs: [
+      { name: 'Family room TV', ip: '192.168.1.122', mac: 'aa-bb-cc-11-22-33', modelName: 'XBR-75X800H' }
+    ],
+    makeMac,
+    makePort
+  });
+
+  const adc = merged1.platforms.find(p => p.platform === 'Alarmdotcom');
+  assert.deepEqual(adc, baseCfg.platforms[1]);
+
+  const bravia1 = merged1.platforms.find(p => p.platform === 'BraviaPlatform');
+  assert.equal(bravia1.autoscan, true);
+  assert.equal(bravia1._bridge.name, 'Sony Bravia TV Bridge');
+  assert.equal(bravia1.tvs.length, 1);
+  assert.equal(bravia1.tvs[0].ip, '192.168.1.122');
+  assert.equal(bravia1.tvs[0].mac, 'AA:BB:CC:11:22:33');
+  assert.equal(bravia1.tvs[0].serverPort, 8999);
+  assert.equal(bravia1.tvs[0].externalaccessory, true);
+
+  const dyson1 = merged1.platforms.find(p => p.platform === 'DysonPureCoolPlatform');
+  assert.equal(dyson1._bridge.name, 'Dyson Smart Home Bridge');
+  assert.equal(dyson1.credentialsGeneratorPort, 48000);
+  assert.deepEqual(dyson1.devices, []);
+
+  // Second run when a 2nd Sony TV is powered on merges cleanly with unique serverPort 8998 and keeps Child Bridge IDs.
+  const merged2 = mergeSmartHomePlatforms(merged1, {
+    discoveredSonyTvs: [
+      { name: 'Family room TV', ip: '192.168.1.122', mac: 'aa:bb:cc:11:22:33' },
+      { name: 'Bedroom TV', ip: '192.168.1.145', mac: 'aa:bb:cc:44:55:66' }
+    ],
+    makeMac,
+    makePort
+  });
+  const bravia2 = merged2.platforms.find(p => p.platform === 'BraviaPlatform');
+  assert.equal(bravia2._bridge.username, bravia1._bridge.username);
+  assert.equal(bravia2.tvs.length, 2);
+  assert.equal(bravia2.tvs[1].name, 'Bedroom TV');
+  assert.equal(bravia2.tvs[1].serverPort, 8998);
+  assert.equal(bravia2.tvs[1].externalaccessory, true);
 });
