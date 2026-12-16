@@ -144,6 +144,21 @@ try {
   }
 } catch {}
 
+function Invoke-NodeCjs {
+  param([Parameter(Mandatory = $true)][string]$Source)
+  $tmpCjs = Join-Path ([IO.Path]::GetTempPath()) ("hb-inline-" + [guid]::NewGuid().ToString('N') + '.cjs')
+  try {
+    [IO.File]::WriteAllText($tmpCjs, $Source, (New-Object System.Text.UTF8Encoding($false)))
+    $out = & $nodeExe $tmpCjs
+    if ($LASTEXITCODE -ne 0) {
+      throw "Inline Node script failed with exit code $LASTEXITCODE"
+    }
+    return ($out -join "`n")
+  } finally {
+    Remove-Item -LiteralPath $tmpCjs -Force -ErrorAction SilentlyContinue
+  }
+}
+
 Write-Host "-> Using Node.js $(& $nodeExe -v) and npm $(& $nodeExe $npmCli -v)"
 
 $npmPrefix = (& $nodeExe $npmCli prefix -g).Trim()
@@ -425,7 +440,7 @@ if (!idx.startsWith(MARKER)) {
 }
 '@
   try {
-    & $nodeExe -e $patchAdcScript
+    Invoke-NodeCjs $patchAdcScript | Out-Null
   } finally {
     Remove-Item Env:\HB_ADC_PKG_DIR -ErrorAction SilentlyContinue
   }
@@ -451,7 +466,7 @@ if (!src.startsWith('// TELUS-CIAO-BROADCAST-V1')) {
 }
 '@
   try {
-    & $nodeExe -e $patchCiaoScript
+    Invoke-NodeCjs $patchCiaoScript | Out-Null
   } finally {
     Remove-Item Env:\HB_CIAO_RESPONDER -ErrorAction SilentlyContinue
   }
@@ -740,7 +755,7 @@ function Find-MacBookHomebridgeOnWifi {
   $env:HB_VALVE_META = $valveMetaFile
   $env:HB_MAC_HINT = $Hint
   try {
-    return (& $nodeExe -e $discoverMacLanScript).Trim()
+    return (Invoke-NodeCjs $discoverMacLanScript).Trim()
   } finally {
     Remove-Item Env:\HB_VALVE_META, Env:\HB_MAC_HINT -ErrorAction SilentlyContinue
   }
@@ -821,7 +836,7 @@ const mode = process.env.HB_PULL_STAGE;
   $token = ''
   try {
     $env:HB_PULL_STAGE = 'probe'
-    $probeOut = (& $nodeExe -e $pullNodeScript).Trim()
+    $probeOut = (Invoke-NodeCjs $pullNodeScript).Trim()
     if ($probeOut.StartsWith('TOKEN:')) {
       $token = $probeOut.Substring(6)
     } else {
@@ -841,10 +856,10 @@ const mode = process.env.HB_PULL_STAGE;
         $env:HB_MAC_USER = $macUiUser
         $env:HB_MAC_PASS = $macUiPass
         $env:HB_MAC_OTP = ''
-        $loginOut = (& $nodeExe -e $pullNodeScript).Trim()
+        $loginOut = (Invoke-NodeCjs $pullNodeScript).Trim()
         if ($loginOut -eq 'NEED_OTP') {
           $env:HB_MAC_OTP = Read-Host "   MacBook Homebridge UI 2FA Code"
-          $loginOut = (& $nodeExe -e $pullNodeScript).Trim()
+          $loginOut = (Invoke-NodeCjs $pullNodeScript).Trim()
         }
         Remove-Item Env:\HB_MAC_USER, Env:\HB_MAC_PASS, Env:\HB_MAC_OTP -ErrorAction SilentlyContinue
 
@@ -863,7 +878,7 @@ const mode = process.env.HB_PULL_STAGE;
         $env:HB_PULL_STAGE = 'download'
         $env:HB_MAC_TOKEN = $token
         $env:HB_MAC_OUT = $tmpArchive
-        $dlOut = (& $nodeExe -e $pullNodeScript).Trim()
+        $dlOut = (Invoke-NodeCjs $pullNodeScript).Trim()
         if ($dlOut -ne 'DOWNLOADED' -or -not (Test-Path -LiteralPath $tmpArchive)) {
           throw "Backup download did not complete."
         }
@@ -961,7 +976,7 @@ list.sort((a, b) => Number(a.virtual) - Number(b.virtual));
 const best = list.find(x => !x.virtual) || list[0];
 process.stdout.write(best && !best.virtual ? best.name : '');
 '@
-$detectedAdapter = (& $nodeExe -e $detectScript).Trim()
+$detectedAdapter = (Invoke-NodeCjs $detectScript).Trim()
 
 if ($detectedAdapter) {
   Write-Host "-> Detected active home network adapter: $detectedAdapter"
@@ -976,7 +991,7 @@ try {
   process.stdout.write(ok ? '1' : '0');
 } catch { process.stdout.write('0'); }
 '@
-$hasPluginConfig = (& $nodeExe -e $checkCfgScript).Trim()
+$hasPluginConfig = (Invoke-NodeCjs $checkCfgScript).Trim()
 
 $adcUser = ''
 $adcPassPlain = ''
@@ -1128,8 +1143,7 @@ if (fs.existsSync(accDir)) {
   }
 }
 '@
-  & $nodeExe -e $updateCfgScript
-  if ($LASTEXITCODE -ne 0) { throw "Failed to update Homebridge configuration." }
+  Invoke-NodeCjs $updateCfgScript | Out-Null
 } finally {
   Remove-Item Env:\HB_STORAGE_CONFIG, Env:\HB_BIND_IFACE, Env:\HB_ADC_USER, Env:\HB_ADC_PASS, Env:\HB_ADC_MFA, Env:\HB_STARTUP_OPTS, Env:\HB_GLOBAL_MODULES, Env:\HB_USE_SYSTEM_CA -ErrorAction SilentlyContinue
 }
@@ -1742,14 +1756,13 @@ $bgArgs = @()
 if ($useSystemCa) { $bgArgs += '--use-system-ca' }
 $bgArgs += @($valveScriptFile, $hbServiceJs, $storageDir, $globalModules)
 $launchedDetached = $false
-try {
-  $quotedBgArgs = ($bgArgs | ForEach-Object { if ($_ -match '\s') { "`"$($_.Replace('"', '\"'))`"" } else { $_ } }) -join ' '
-  $cimCmdLine = "`"$nodeExe`" $quotedBgArgs"
-  $startupCfg = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly
-  $startupCfg.ShowWindow = [uint16]0
-  $cimRes = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cimCmdLine; ProcessStartupInformation = $startupCfg } -ErrorAction Stop
-  if ($cimRes.ReturnValue -eq 0 -and $cimRes.ProcessId) { $launchedDetached = $true }
-} catch {}
+if ($startupVbs -and (Test-Path -LiteralPath $startupVbs)) {
+  try {
+    $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
+    $cimRes = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "`"$wscriptExe`" //B //NoLogo `"$startupVbs`"" } -ErrorAction Stop
+    if ($cimRes.ReturnValue -eq 0 -and $cimRes.ProcessId) { $launchedDetached = $true }
+  } catch {}
+}
 if (-not $launchedDetached) {
   Start-Process -FilePath $nodeExe -ArgumentList $bgArgs -WindowStyle Hidden | Out-Null
 }
