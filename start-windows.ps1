@@ -1449,11 +1449,22 @@ function ensureWindowsAdapterBind(physical) {
   try {
     const cfg = JSON.parse(fs.readFileSync(configFile, 'utf8'));
     if (!cfg || typeof cfg !== 'object') return;
+    let changed = false;
     cfg.bridge = cfg.bridge && typeof cfg.bridge === 'object' ? cfg.bridge : {};
     const curBind = Array.isArray(cfg.bridge.bind) ? cfg.bridge.bind : [];
     if (cfg.bridge.advertiser !== 'ciao' || curBind.length !== 2 || curBind[0] !== '0.0.0.0' || curBind[1] !== iface) {
       cfg.bridge.advertiser = 'ciao';
       cfg.bridge.bind = ['0.0.0.0', iface];
+      changed = true;
+    }
+    if (Array.isArray(cfg.platforms)) {
+      const uiPlat = cfg.platforms.find(p => p && p.platform === 'config');
+      if (uiPlat && uiPlat.host !== '0.0.0.0') {
+        uiPlat.host = '0.0.0.0';
+        changed = true;
+      }
+    }
+    if (changed) {
       fs.writeFileSync(configFile, JSON.stringify(cfg, null, 4) + '\n', 'utf8');
     }
   } catch {}
@@ -1722,7 +1733,7 @@ function startStandbyServer() {
 </html>`);
     });
     srv.on('error', () => resolve());
-    srv.listen(8581, '127.0.0.1', () => {
+    srv.listen(8581, '0.0.0.0', () => {
       standbyServer = srv;
       resolve();
     });
@@ -1966,79 +1977,81 @@ $ipPtr = [Runtime.InteropServices.Marshal]::AllocHGlobal(4)
 $hostLocal = "$($env:COMPUTERNAME).local"
 
 $registered = New-Object System.Collections.Generic.List[object]
+$registeredHex = New-Object 'System.Collections.Generic.HashSet[string]'
 
 try {
     $cfgPath = Join-Path $StorageDir 'config.json'
     $persistDir = Join-Path $StorageDir 'persist'
-    if (Test-Path -LiteralPath $cfgPath) {
-        $cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json
-        $bridges = @()
-        if ($cfg.bridge -and $cfg.bridge.username -and $cfg.bridge.port) {
-            $bridges += [pscustomobject]@{ username = [string]$cfg.bridge.username; port = [int]$cfg.bridge.port; fallbackName = [string]$cfg.bridge.name }
-        }
-        foreach ($p in @($cfg.platforms) + @($cfg.accessories)) {
-            if ($p -and $p._bridge -and $p._bridge.username -and $p._bridge.port) {
-                $bridges += [pscustomobject]@{ username = [string]$p._bridge.username; port = [int]$p._bridge.port; fallbackName = [string]$p._bridge.name }
+    while (Get-Process -Id $WatchPid -ErrorAction SilentlyContinue) {
+        if (Test-Path -LiteralPath $cfgPath) {
+            $cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json
+            $bridges = @()
+            if ($cfg.bridge -and $cfg.bridge.username -and $cfg.bridge.port) {
+                $bridges += [pscustomobject]@{ username = [string]$cfg.bridge.username; port = [int]$cfg.bridge.port; fallbackName = [string]$cfg.bridge.name }
+            }
+            foreach ($p in @($cfg.platforms) + @($cfg.accessories)) {
+                if ($p -and $p._bridge -and $p._bridge.username -and $p._bridge.port) {
+                    $bridges += [pscustomobject]@{ username = [string]$p._bridge.username; port = [int]$p._bridge.port; fallbackName = [string]$p._bridge.name }
+                }
+            }
+
+            foreach ($b in $bridges) {
+                $hex = ($b.username -replace ':', '').ToUpperInvariant()
+                if ($registeredHex.Contains($hex)) { continue }
+                $accFile = Join-Path $persistDir "AccessoryInfo.$hex.json"
+                if (-not (Test-Path -LiteralPath $accFile)) { continue }
+                $acc = Get-Content -LiteralPath $accFile -Raw | ConvertFrom-Json
+                if (-not $acc) { continue }
+
+                $disp = if ($acc.displayName) { [string]$acc.displayName } else { $b.fallbackName }
+                if (-not $disp) { continue }
+                $cNum = if ($acc.configVersion) { [string]$acc.configVersion } else { '1' }
+                $cat = if ($acc.category) { [string]$acc.category } else { '2' }
+                $hasPairs = $false
+                if ($acc.pairedClients) {
+                    $hasPairs = @($acc.pairedClients.PSObject.Properties).Count -gt 0
+                }
+                $sf = if ($hasPairs) { '0' } else { '1' }
+                $sh = Get-SetupHash ([string]$acc.setupID) $b.username
+
+                $keys = [string[]]@('c#','ff','id','md','pv','s#','sf','ci','sh')
+                $vals = [string[]]@($cNum,'0',$b.username.ToUpperInvariant(),'homebridge','1.1','1',$sf,$cat,$sh)
+
+                $svcName = "$disp Win._hap._tcp.local"
+                $inst = [WinMdns]::DnsServiceConstructInstance(
+                    $svcName,
+                    $hostLocal,
+                    $ipPtr,
+                    [IntPtr]::Zero,
+                    [uint16]$b.port,
+                    0,
+                    0,
+                    [uint32]$keys.Length,
+                    $keys,
+                    $vals
+                )
+                if ($inst -eq [IntPtr]::Zero) { continue }
+
+                $req = New-Object WinMdns+DNS_SERVICE_REGISTER_REQUEST
+                $req.Version = 1
+                $req.InterfaceIndex = $ifIndex
+                $req.pServiceInstance = $inst
+                $req.pRegisterCompletionCallback = [WinMdns]::Callback
+                $req.pQueryContext = [IntPtr]::Zero
+                $req.hCredentials = [IntPtr]::Zero
+                $req.unicastEnabled = 0
+
+                $rc = [WinMdns]::DnsServiceRegister([ref]$req, [IntPtr]::Zero)
+                if ($rc -eq 9506 -or $rc -eq 0) {
+                    [void]$registeredHex.Add($hex)
+                    $registered.Add([pscustomobject]@{ Req = $req; Inst = $inst; Name = $disp; Port = $b.port })
+                    Write-ValveLog "Registered Windows native OS mDNS (Dnscache) for '$disp' ($($IpAddress):$($b.port) on ifIndex=$ifIndex)"
+                } else {
+                    [WinMdns]::DnsServiceFreeInstance($inst)
+                }
             }
         }
-
-        foreach ($b in $bridges) {
-            $hex = ($b.username -replace ':', '').ToUpperInvariant()
-            $accFile = Join-Path $persistDir "AccessoryInfo.$hex.json"
-            if (-not (Test-Path -LiteralPath $accFile)) { continue }
-            $acc = Get-Content -LiteralPath $accFile -Raw | ConvertFrom-Json
-            if (-not $acc) { continue }
-
-            $disp = if ($acc.displayName) { [string]$acc.displayName } else { $b.fallbackName }
-            if (-not $disp) { continue }
-            $cNum = if ($acc.configVersion) { [string]$acc.configVersion } else { '1' }
-            $cat = if ($acc.category) { [string]$acc.category } else { '2' }
-            $hasPairs = $false
-            if ($acc.pairedClients) {
-                $hasPairs = @($acc.pairedClients.PSObject.Properties).Count -gt 0
-            }
-            $sf = if ($hasPairs) { '0' } else { '1' }
-            $sh = Get-SetupHash ([string]$acc.setupID) $b.username
-
-            $keys = [string[]]@('c#','ff','id','md','pv','s#','sf','ci','sh')
-            $vals = [string[]]@($cNum,'0',$b.username.ToUpperInvariant(),'homebridge','1.1','1',$sf,$cat,$sh)
-
-            $svcName = "$disp Win._hap._tcp.local"
-            $inst = [WinMdns]::DnsServiceConstructInstance(
-                $svcName,
-                $hostLocal,
-                $ipPtr,
-                [IntPtr]::Zero,
-                [uint16]$b.port,
-                0,
-                0,
-                [uint32]$keys.Length,
-                $keys,
-                $vals
-            )
-            if ($inst -eq [IntPtr]::Zero) { continue }
-
-            $req = New-Object WinMdns+DNS_SERVICE_REGISTER_REQUEST
-            $req.Version = 1
-            $req.InterfaceIndex = $ifIndex
-            $req.pServiceInstance = $inst
-            $req.pRegisterCompletionCallback = [WinMdns]::Callback
-            $req.pQueryContext = [IntPtr]::Zero
-            $req.hCredentials = [IntPtr]::Zero
-            $req.unicastEnabled = 0
-
-            $rc = [WinMdns]::DnsServiceRegister([ref]$req, [IntPtr]::Zero)
-            if ($rc -eq 9506 -or $rc -eq 0) {
-                $registered.Add([pscustomobject]@{ Req = $req; Inst = $inst; Name = $disp; Port = $b.port })
-                Write-ValveLog "Registered Windows native OS mDNS (Dnscache) for '$disp' ($($IpAddress):$($b.port) on ifIndex=$ifIndex)"
-            } else {
-                [WinMdns]::DnsServiceFreeInstance($inst)
-            }
-        }
-    }
-
-    while ($registered.Count -gt 0 -and (Get-Process -Id $WatchPid -ErrorAction SilentlyContinue)) {
-        Start-Sleep -Seconds 2
+        Start-Sleep -Seconds 3
     }
 } finally {
     foreach ($item in $registered) {
