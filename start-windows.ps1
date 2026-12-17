@@ -1788,6 +1788,20 @@ async function startWindowsHomebridge(physical, reason) {
   });
   hbChild = child;
 
+  const mdnsHelper = path.join(storageDir, 'windows-native-mdns.ps1');
+  const lanIp = physical[0]?.address;
+  if (lanIp && child.pid && fs.existsSync(mdnsHelper)) {
+    try {
+      const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+      const mdnsProc = spawn(psExe, ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', mdnsHelper, storageDir, lanIp, String(child.pid)], {
+        cwd: storageDir,
+        stdio: 'ignore',
+        windowsHide: true
+      });
+      mdnsProc.unref();
+    } catch {}
+  }
+
   child.on('close', code => {
     if (hbChild === child) hbChild = null;
     if (stoppingChild || shuttingDown || mode !== 'ACTIVE') return;
@@ -1862,6 +1876,183 @@ void reconcile(true);
 setInterval(() => { void reconcile(false); }, POLL_MS);
 '@
 Set-Content -LiteralPath $valveScriptFile -Encoding UTF8 -Value $valveSource
+
+$nativeMdnsFile = Join-Path $storageDir 'windows-native-mdns.ps1'
+$nativeMdnsSource = @'
+param(
+    [Parameter(Mandatory = $true)][string]$StorageDir,
+    [Parameter(Mandatory = $true)][string]$IpAddress,
+    [Parameter(Mandatory = $true)][int]$WatchPid
+)
+
+$ErrorActionPreference = 'SilentlyContinue'
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class WinMdns {
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    public delegate void DnsServiceRegisterComplete(uint Status, IntPtr pQueryContext, IntPtr pInstance);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DNS_SERVICE_REGISTER_REQUEST {
+        public uint Version;
+        public uint InterfaceIndex;
+        public IntPtr pServiceInstance;
+        public DnsServiceRegisterComplete pRegisterCompletionCallback;
+        public IntPtr pQueryContext;
+        public IntPtr hCredentials;
+        public int unicastEnabled;
+    }
+
+    [DllImport("dnsapi.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr DnsServiceConstructInstance(
+        string pServiceName, string pHostName, IntPtr pIpv4, IntPtr pIpv6,
+        ushort wPort, ushort wPriority, ushort wWeight,
+        uint dwPropertiesCount, string[] keys, string[] values);
+
+    [DllImport("dnsapi.dll")]
+    public static extern uint DnsServiceRegister(ref DNS_SERVICE_REGISTER_REQUEST pRequest, IntPtr pCancel);
+
+    [DllImport("dnsapi.dll")]
+    public static extern uint DnsServiceDeRegister(ref DNS_SERVICE_REGISTER_REQUEST pRequest, IntPtr pCancel);
+
+    [DllImport("dnsapi.dll")]
+    public static extern void DnsServiceFreeInstance(IntPtr pInstance);
+
+    public static readonly DnsServiceRegisterComplete Callback = new DnsServiceRegisterComplete(OnComplete);
+
+    private static void OnComplete(uint status, IntPtr ctx, IntPtr inst) {
+        if (inst != IntPtr.Zero) DnsServiceFreeInstance(inst);
+    }
+}
+"@
+
+function Write-ValveLog([string]$Msg) {
+    $line = "[$([DateTime]::UtcNow.ToString('o'))] [MacBook-First-Valve] $Msg`r`n"
+    $logFile = Join-Path $StorageDir 'valve.log'
+    try { [IO.File]::AppendAllText($logFile, $line, [Text.Encoding]::UTF8) } catch {}
+}
+
+function Get-SetupHash([string]$SetupId, [string]$Username) {
+    if (-not $SetupId -or -not $Username) { return '' }
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($SetupId + $Username.ToUpperInvariant()))
+    $hash = [Security.Cryptography.SHA512]::Create().ComputeHash($bytes)
+    return [Convert]::ToBase64String($hash, 0, 4)
+}
+
+Start-Sleep -Seconds 3
+if (-not (Get-Process -Id $WatchPid -ErrorAction SilentlyContinue)) { exit 0 }
+
+$ifIndex = [uint32]0
+try {
+    foreach ($ni in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        $props = $ni.GetIPProperties()
+        foreach ($ua in $props.UnicastAddresses) {
+            if ($ua.Address.ToString() -eq $IpAddress) {
+                $v4p = $props.GetIPv4Properties()
+                if ($v4p) { $ifIndex = [uint32]$v4p.Index }
+                break
+            }
+        }
+        if ($ifIndex -ne 0) { break }
+    }
+} catch {}
+
+$ipOctets = $IpAddress.Split('.') | ForEach-Object { [byte][int]$_ }
+$ipPtr = [Runtime.InteropServices.Marshal]::AllocHGlobal(4)
+[Runtime.InteropServices.Marshal]::WriteInt32($ipPtr, [BitConverter]::ToInt32([byte[]]$ipOctets, 0))
+$hostLocal = "$($env:COMPUTERNAME).local"
+
+$registered = New-Object System.Collections.Generic.List[object]
+
+try {
+    $cfgPath = Join-Path $StorageDir 'config.json'
+    $persistDir = Join-Path $StorageDir 'persist'
+    if (Test-Path -LiteralPath $cfgPath) {
+        $cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json
+        $bridges = @()
+        if ($cfg.bridge -and $cfg.bridge.username -and $cfg.bridge.port) {
+            $bridges += [pscustomobject]@{ username = [string]$cfg.bridge.username; port = [int]$cfg.bridge.port; fallbackName = [string]$cfg.bridge.name }
+        }
+        foreach ($p in @($cfg.platforms) + @($cfg.accessories)) {
+            if ($p -and $p._bridge -and $p._bridge.username -and $p._bridge.port) {
+                $bridges += [pscustomobject]@{ username = [string]$p._bridge.username; port = [int]$p._bridge.port; fallbackName = [string]$p._bridge.name }
+            }
+        }
+
+        foreach ($b in $bridges) {
+            $hex = ($b.username -replace ':', '').ToUpperInvariant()
+            $accFile = Join-Path $persistDir "AccessoryInfo.$hex.json"
+            if (-not (Test-Path -LiteralPath $accFile)) { continue }
+            $acc = Get-Content -LiteralPath $accFile -Raw | ConvertFrom-Json
+            if (-not $acc) { continue }
+
+            $disp = if ($acc.displayName) { [string]$acc.displayName } else { $b.fallbackName }
+            if (-not $disp) { continue }
+            $cNum = if ($acc.configVersion) { [string]$acc.configVersion } else { '1' }
+            $cat = if ($acc.category) { [string]$acc.category } else { '2' }
+            $hasPairs = $false
+            if ($acc.pairedClients) {
+                $hasPairs = @($acc.pairedClients.PSObject.Properties).Count -gt 0
+            }
+            $sf = if ($hasPairs) { '0' } else { '1' }
+            $sh = Get-SetupHash ([string]$acc.setupID) $b.username
+
+            $keys = [string[]]@('c#','ff','id','md','pv','s#','sf','ci','sh')
+            $vals = [string[]]@($cNum,'0',$b.username.ToUpperInvariant(),'homebridge','1.1','1',$sf,$cat,$sh)
+
+            $svcName = "$disp Win._hap._tcp.local"
+            $inst = [WinMdns]::DnsServiceConstructInstance(
+                $svcName,
+                $hostLocal,
+                $ipPtr,
+                [IntPtr]::Zero,
+                [uint16]$b.port,
+                0,
+                0,
+                [uint32]$keys.Length,
+                $keys,
+                $vals
+            )
+            if ($inst -eq [IntPtr]::Zero) { continue }
+
+            $req = New-Object WinMdns+DNS_SERVICE_REGISTER_REQUEST
+            $req.Version = 1
+            $req.InterfaceIndex = $ifIndex
+            $req.pServiceInstance = $inst
+            $req.pRegisterCompletionCallback = [WinMdns]::Callback
+            $req.pQueryContext = [IntPtr]::Zero
+            $req.hCredentials = [IntPtr]::Zero
+            $req.unicastEnabled = 0
+
+            $rc = [WinMdns]::DnsServiceRegister([ref]$req, [IntPtr]::Zero)
+            if ($rc -eq 9506 -or $rc -eq 0) {
+                $registered.Add([pscustomobject]@{ Req = $req; Inst = $inst; Name = $disp; Port = $b.port })
+                Write-ValveLog "Registered Windows native OS mDNS (Dnscache) for '$disp' ($($IpAddress):$($b.port) on ifIndex=$ifIndex)"
+            } else {
+                [WinMdns]::DnsServiceFreeInstance($inst)
+            }
+        }
+    }
+
+    while ($registered.Count -gt 0 -and (Get-Process -Id $WatchPid -ErrorAction SilentlyContinue)) {
+        Start-Sleep -Seconds 2
+    }
+} finally {
+    foreach ($item in $registered) {
+        try {
+            $r = $item.Req
+            [WinMdns]::DnsServiceDeRegister([ref]$r, [IntPtr]::Zero) | Out-Null
+            [WinMdns]::DnsServiceFreeInstance($item.Inst)
+        } catch {}
+    }
+    Start-Sleep -Milliseconds 300
+    [Runtime.InteropServices.Marshal]::FreeHGlobal($ipPtr)
+}
+'@
+Set-Content -LiteralPath $nativeMdnsFile -Encoding UTF8 -Value $nativeMdnsSource
 
 # Pre-download NSSM using Windows/system CAs so hb-service Win32Installer never fails behind TLS inspection.
 $nssmExe = Join-Path $storageDir 'nssm.exe'
