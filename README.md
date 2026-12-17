@@ -6,7 +6,9 @@ Bring your **TELUS SmartHome Security** system (Qolsys IQ Panel, sensors, smart 
 
 ---
 
-## Start on macOS (MacBook Pro / Mac — Zero Manual Downloads)
+## Full Setup — Set Up Everything (MacBook Primary + Windows Secondary)
+
+### 1. Start on macOS (MacBook Pro / Mac — Primary, Zero Manual Downloads)
 
 Open **Terminal** (`Cmd + Space` -> type `Terminal` -> press Enter) and paste this **single command**:
 
@@ -16,16 +18,16 @@ bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-app
 
 What [start-mac.command](start-mac.command) does automatically:
 1. Downloads, SHA-256-verifies, and installs **Node.js 24 LTS** if Node 20+ is not already installed.
-2. Installs **Homebridge**, **Homebridge UI**, **[`homebridge-node-alarm-dot-com`](https://www.npmjs.com/package/homebridge-node-alarm-dot-com)** (TELUS / Alarm.com), and **[`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys)** (local Qolsys Control4).
-3. Optionally pre-configures your TELUS / Alarm.com login and **TELUS Security Child Bridge** (`Ciao` mDNS) locally in `~/.homebridge/config.json` (`0600` permissions—never stored in Git).
+2. Installs **Homebridge**, **Homebridge UI**, **[`homebridge-node-alarm-dot-com`](https://www.npmjs.com/package/homebridge-node-alarm-dot-com)** (TELUS / Alarm.com), **[`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys)** (local Qolsys Control4), **[`homebridge-bravia-enhanced`](https://www.npmjs.com/package/homebridge-bravia-enhanced)** (Sony Bravia TVs), and **[`homebridge-dyson-pure-cool`](https://www.npmjs.com/package/homebridge-dyson-pure-cool)** (Dyson Smart Home).
+3. Optionally pre-configures your TELUS / Alarm.com login and isolated **Child Bridges** (`Ciao` mDNS) locally in `~/.homebridge/config.json` (`0600` permissions—never stored in Git).
 4. Registers the macOS **`launchd` background service** (`hb-service`) so Homebridge **starts automatically every time your MacBook turns on**, then opens **`http://localhost:8581`** in your browser.
 5. Follow [Pair TELUS / Qolsys and Apple Home](pair-qolsys.md) to scan the **Child Bridge QR code** into Apple Home on your iPhone.
 
 ---
 
-## Start on Windows (Zero Manual Downloads — Auto-Starts on Boot)
+### 2. Start on Windows (Secondary Standby Valve — Zero Manual Downloads & Auto-Starts on Boot)
 
-Open **PowerShell** (Start -> type `PowerShell`) on a Windows 10/11 PC connected to your home Wi-Fi/Ethernet and paste this **single command**:
+Open **PowerShell** (Start -> type `PowerShell`) on a Windows 10/11 PC connected to your home Wi-Fi/Ethernet (leave your MacBook open on Wi-Fi for ~30s on first run so Windows pulls your MacBook pairings automatically) and paste this **single command**:
 
 ```powershell
 irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-windows.ps1 | iex
@@ -35,33 +37,39 @@ irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/s
 
 What [start-windows.ps1](start-windows.ps1) does automatically:
 1. Installs **Node.js LTS** automatically (`winget` first, with a direct **SHA-256-verified Node.js 24 LTS `.msi`** fallback if `winget` is unavailable) when Node 20+ is not already installed.
-2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, and **`homebridge-qolsys`** using Windows OS root certificates (`--use-system-ca`) when supported.
-3. Detects your physical home Wi-Fi/Ethernet adapter (skipping VPN, WSL, Hyper-V, and VirtualBox `192.168.56.1` adapters), sets **`Ciao` mDNS**, and configures (or preserves) the **TELUS Security Child Bridge** in `%USERPROFILE%\.homebridge\config.json`.
-4. **Configures automatic startup on every reboot:**
-   - **With Administrator UAC:** pre-fetches `nssm.exe`, registers and verifies the native **`Homebridge` Windows Service** (inheriting your user `npm` plugin path and Windows CA store), and adds a local-subnet Windows Firewall rule (`remoteip=localsubnet profile=domain,private`) so iPhones on home Wi-Fi can pair immediately.
-   - **Without Administrator rights (managed laptops):** automatically registers a silent launcher in your Windows **Startup folder** (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) or user logon **Scheduled Task** (`Homebridge-AutoStart`) and starts Homebridge immediately in the background.
-5. Opens **`http://localhost:8581`** automatically in your browser.
-
-### One-Time Windows Admin / Firewall Command (Fixes iPhone "No Response" on Windows)
-
-Once you have temporary or full Administrator rights on your Windows PC, open normal **PowerShell** (Start -> type `PowerShell` under your regular Windows account) and run **one** of the commands below, then click **Yes** / enter Admin credentials on the Windows UAC prompt **once**:
-
-- **Option A — Enable Windows Firewall for existing TELUS setup (MacBook can stay closed/off):**
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1"
-  ```
-- **Option B — Enable Windows Firewall AND pull any new Sony TV / Dyson pairings from MacBook (leave MacBook open on Wi-Fi for 30s):**
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac
-  ```
-- **Option C — Firewall-only command (if you or IT open a separate Administrator Command Prompt directly):**
-  ```cmd
-  netsh advfirewall firewall add rule name="Homebridge (Node.js)" dir=in action=allow program="C:\Program Files\nodejs\node.exe" remoteip=localsubnet profile=domain,private enable=yes & netsh advfirewall firewall add rule name="Homebridge mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 remoteip=localsubnet profile=domain,private enable=yes & netsh advfirewall firewall add rule name="Homebridge HomeKit (Local Wi-Fi)" dir=in action=allow protocol=TCP localport=51000-59999,8581,8995-8999,48000 remoteip=localsubnet profile=domain,private enable=yes
-  ```
-
-Once approved that single time, Windows permanently saves the firewall rules—even after temporary Admin rights expire, your iPhone **Home** app will connect to Windows automatically whenever your MacBook lid is closed!
+2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, **`homebridge-qolsys`**, **`homebridge-bravia-enhanced`**, and **`homebridge-dyson-pure-cool`** using Windows OS root certificates (`--use-system-ca`) when supported.
+3. Pulls your existing MacBook Homebridge pairings over home Wi-Fi (zero QR re-scan), detects your physical home Wi-Fi/Ethernet adapter (skipping VPN, WSL, Hyper-V, and VirtualBox `192.168.56.1` adapters), and sets **`Ciao` mDNS** in `%USERPROFILE%\.homebridge\config.json`.
+4. Registers automatic startup via your Windows **Startup folder** (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) or user logon **Scheduled Task** (`Homebridge-AutoStart`), configures local-subnet Windows Firewall rules if not already present, and opens **`http://localhost:8581`** in your browser.
 
 > **Important:** Windows includes the automatic **MacBook-First Standby Valve**—whenever your MacBook Pro wakes up on Wi-Fi, Windows pauses Homebridge within ~10 seconds so both computers never sign into Alarm.com at the same time.
+
+---
+
+## Sony Bravia TVs & Dyson Only — Quick Scripts (Option A & Option B)
+
+When **TELUS Security** is already set up, rerunning the scripts below **never modifies or touches** your TELUS / Alarm.com login, 2FA cookie, or 15 security accessories—it **only** discovers/updates your isolated **Sony Bravia TV Bridge** (`http://localhost:8999`) and **Dyson Smart Home Bridge** (`http://localhost:48000`).
+
+- **Option A — Discover / update Sony Bravia TVs & Dyson directly on each machine (MacBook can stay closed when updating Windows locally):**
+  - **MacBook Pro:**
+    ```sh
+    bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
+    ```
+  - **Windows PC:**
+    ```powershell
+    irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-windows.ps1 | iex
+    ```
+    *(Or from local clone: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1"`)*
+
+- **Option B — Add / pair Sony Bravia TVs & Dyson on MacBook Pro first, then sync pairings to Windows over Wi-Fi (leave MacBook open on Wi-Fi for 30s):**
+  - **1. MacBook Pro (Primary — discovers powered-on Sony TVs & configures Sony/Dyson Child Bridges):**
+    ```sh
+    bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
+    ```
+  - **2. Windows PC (Secondary — pulls new Sony TV & Dyson pairings from MacBook over Wi-Fi):**
+    ```powershell
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-windows.ps1))) -ResyncFromMac
+    ```
+    *(Or from local clone: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac`)*
 
 ---
 
@@ -107,15 +115,15 @@ Both Sony Bravia (`Sony Bravia TV Bridge`) and Dyson (`Dyson Smart Home Bridge`)
 3. Open **`http://localhost:8581` -> Plugins -> Dyson -> Settings**, paste your Dyson's **IP Address**, **Serial**, and **Credentials**, save, and restart the Dyson Child Bridge.
 4. Click the **wrench icon (`Bridge Settings`)** on **Dyson** in `http://localhost:8581` -> **Plugins** and scan the **Dyson Smart Home Bridge** QR code in **Apple Home -> `+` -> Add Accessory**.
 
-### Step 4 — Sync to Windows Secondary & Approve One-Time Firewall Rule
+### Step 4 — Sync Sony Bravia & Dyson Pairings to Windows Secondary
 
-Whenever you have Administrator rights on your Windows PC (and want Windows to pull your latest MacBook pairings over Wi-Fi + permanently save the local Wi-Fi firewall rule for your iPhone), leave your MacBook open for 30 seconds and run this in Windows **PowerShell**:
+Once paired on your MacBook Pro, leave your MacBook open on Wi-Fi for ~30 seconds and run **Option B** on Windows **PowerShell** so Windows pulls your latest Sony Bravia & Dyson pairings automatically:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-windows.ps1))) -ResyncFromMac
 ```
 
-Click **Yes** on the one-time Windows UAC firewall prompt. Once saved, Windows keeps the firewall rule and pairings permanently—you never need Admin rights or to touch your MacBook on future startups.
+*(Or from local clone: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac`)*
 
 ---
 
