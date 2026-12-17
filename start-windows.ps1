@@ -1195,7 +1195,7 @@ function lookupMac(ip) {
     pin: cfg.bridge?.pin || makePin(),
     advertiser: 'ciao'
   };
-  if (iface) cfg.bridge.bind = [iface];
+  if (iface) cfg.bridge.bind = ['0.0.0.0', iface];
   cfg.accessories = Array.isArray(cfg.accessories) ? cfg.accessories : [];
   cfg.platforms = Array.isArray(cfg.platforms) ? cfg.platforms : [];
   if (!cfg.platforms.some(p => p && p.platform === 'config')) {
@@ -1451,9 +1451,9 @@ function ensureWindowsAdapterBind(physical) {
     if (!cfg || typeof cfg !== 'object') return;
     cfg.bridge = cfg.bridge && typeof cfg.bridge === 'object' ? cfg.bridge : {};
     const curBind = Array.isArray(cfg.bridge.bind) ? cfg.bridge.bind : [];
-    if (cfg.bridge.advertiser !== 'ciao' || curBind.length !== 1 || curBind[0] !== iface) {
+    if (cfg.bridge.advertiser !== 'ciao' || curBind.length !== 2 || curBind[0] !== '0.0.0.0' || curBind[1] !== iface) {
       cfg.bridge.advertiser = 'ciao';
-      cfg.bridge.bind = [iface];
+      cfg.bridge.bind = ['0.0.0.0', iface];
       fs.writeFileSync(configFile, JSON.stringify(cfg, null, 4) + '\n', 'utf8');
     }
   } catch {}
@@ -1888,14 +1888,15 @@ if ($hasHomeKitFw) {
 } else {
   Write-Host ""
   Write-Host "-> Opening one-time Windows Firewall UAC prompt so your iPhone can connect to all 15 devices on Windows..." -ForegroundColor Yellow
+  $lanCidrs = '192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,fe80::/10,localsubnet'
   $fwCmd = @(
     'netsh advfirewall firewall delete rule name="Homebridge" >nul 2>&1',
     'netsh advfirewall firewall delete rule name="Homebridge (Node.js)" >nul 2>&1',
     'netsh advfirewall firewall delete rule name="Homebridge mDNS (UDP 5353)" >nul 2>&1',
     'netsh advfirewall firewall delete rule name="Homebridge HomeKit (Local Wi-Fi)" >nul 2>&1',
-    "netsh advfirewall firewall add rule name=`"Homebridge (Node.js)`" dir=in action=allow program=`"$nodeExe`" remoteip=localsubnet profile=domain,private enable=yes",
-    'netsh advfirewall firewall add rule name="Homebridge mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 remoteip=localsubnet profile=domain,private enable=yes',
-    'netsh advfirewall firewall add rule name="Homebridge HomeKit (Local Wi-Fi)" dir=in action=allow protocol=TCP localport=51000-59999,8581,8995-8999,48000 remoteip=localsubnet profile=domain,private enable=yes'
+    "netsh advfirewall firewall add rule name=`"Homebridge (Node.js)`" dir=in action=allow program=`"$nodeExe`" remoteip=$lanCidrs profile=domain,private enable=yes",
+    "netsh advfirewall firewall add rule name=`"Homebridge mDNS (UDP 5353)`" dir=in action=allow protocol=UDP localport=5353 remoteip=$lanCidrs profile=domain,private enable=yes",
+    "netsh advfirewall firewall add rule name=`"Homebridge HomeKit (Local Wi-Fi)`" dir=in action=allow protocol=TCP localport=51000-59999,8581,8995-8999,48000 remoteip=$lanCidrs profile=domain,private enable=yes"
   ) -join ' & '
   try {
     if (Test-IsAdmin) {
