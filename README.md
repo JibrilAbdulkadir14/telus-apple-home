@@ -179,6 +179,7 @@ While running on a MacBook Pro or Windows PC, accessories show *"No Response"* o
 - [cameras.md](cameras.md) — Hardware & live-video guide for `ADC-V723`, `ADC-V722W`, and `ADC-VDB105` (`ADCVDB105`)
 - [docker-compose.yml](docker-compose.yml) — Always-on NAS Docker Compose stack (Homebridge + optional Scrypted `cameras` profile)
 - [setup-homebridge.mjs](setup-homebridge.mjs), [setup-lib.mjs](setup-lib.mjs), & [setup.test.mjs](setup.test.mjs) — Node CLI helper & unit tests (`npm test` / `npm run check`)
+- [status.py](status.py) & [tests/test_status.py](tests/test_status.py) — Read-only Python health & MacBook/Windows Standby Valve status inspector (`python status.py` / `python -m unittest discover -s tests -v`)
 
 Only setup scripts and templates belong in this repository. Keep all passwords, `2FA` cookies, PIN codes, Homebridge `config.json` / `auth.json` files, and backups strictly in local runtime folders (`~/.homebridge`, `./homebridge-data`, `./scrypted-data`) outside Git.
 

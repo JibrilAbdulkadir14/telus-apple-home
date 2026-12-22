@@ -1,5 +1,7 @@
 # Runtime data, credentials and pairing state belong outside this repository.
 node_modules/
+__pycache__/
+*.py[cod]
 .env
 .env.*
 .homebridge/
