@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  configureSonyBraviaButtons,
   healCachedAccessoriesList,
   listAdapters,
   mergeSmartHomePlatforms,
@@ -13,8 +14,10 @@ import {
   PATCHED_THERMOSTAT_HANDLER_JS,
   resolveHomeDir,
   selectAdapter,
+  SONY_BUTTONS_PATCH_MARKER,
   TELUS_PATCH_MARKER,
   transformAdcIndexJs,
+  transformBraviaIndexJs,
   updateBridgeConfig,
   validateNodeVersion,
   writeUpdatedBridgeConfig
@@ -241,4 +244,92 @@ test('mergeSmartHomePlatforms isolates Sony TVs and Dyson in separate Child Brid
   assert.equal(bravia2.tvs[1].name, 'Bedroom TV');
   assert.equal(bravia2.tvs[1].serverPort, 8998);
   assert.equal(bravia2.tvs[1].externalaccessory, true);
+});
+
+test('configureSonyBraviaButtons and transformBraviaIndexJs enable/disable individual Sony controls safely', () => {
+  const baseCfg = {
+    bridge: { name: 'Homebridge F5BF', username: '0E:DD:06:31:F5:BF', port: 51826, pin: '384-47-632' },
+    platforms: [
+      {
+        name: 'TELUS Security',
+        platform: 'Alarmdotcom',
+        username: 'keep-user',
+        password: 'keep-password',
+        mfaCookie: 'keep-mfa',
+        _bridge: { username: '0E:12:1A:16:F9:AB', port: 56521, name: 'TELUS Security Bridge' }
+      },
+      {
+        name: 'Sony Bravia TV',
+        platform: 'BraviaPlatform',
+        autoscan: true,
+        tvs: [
+          { name: 'Family room TV', ip: '192.168.1.122', serverPort: 8999, externalaccessory: true, soundoutput: 'speaker' },
+          { name: 'Bedroom TV', ip: '192.168.1.165', serverPort: 8998, externalaccessory: true, soundoutput: 'speaker' }
+        ],
+        _bridge: { username: '0E:4A:8C:21:9B:3D', port: 54821, name: 'Sony Bravia TV Bridge' }
+      }
+    ]
+  };
+
+  const enabled = configureSonyBraviaButtons(baseCfg, { enable: true });
+  assert.deepEqual(enabled.platforms[0], baseCfg.platforms[0]);
+  const enabledTvs = enabled.platforms[1].tvs;
+  for (const tv of enabledTvs) {
+    assert.equal(tv.volumeAccessory, true);
+    assert.equal(tv.volumeAccessoryType, 'fan');
+    assert.equal(tv.muteSwitch, true);
+    assert.equal(tv.volumeUI, true);
+    assert.equal(tv.functionsAccessory, true);
+  }
+
+  const disabled = configureSonyBraviaButtons(enabled, { enable: false });
+  for (const tv of disabled.platforms[1].tvs) {
+    assert.equal(tv.volumeAccessory, false);
+    assert.equal(tv.muteSwitch, false);
+    assert.equal(tv.functionsAccessory, false);
+    assert.equal(tv.externalaccessory, true);
+  }
+
+  const sampleBraviaJs = `const VIRTUAL_INPUTS = [
+  { name: 'Teletext', uri: 'ircc:Teletext' },
+];
+const IRCC_FALLBACK = {
+  Teletext: 'AAAAAQAAAAEAAAA/Aw==',
+};
+class SonyTV {
+  _initSideAccessories() {
+    if (!this.appsAccessory && !this.recordingsAccessory && !this.functionsAccessory) return;
+    const full = this._readFullScanCache();
+    const selUris = this.getSelectedChannelUris();
+    const picked = selUris.length ? this.getSelectedChannelsFromList(full, selUris) : full;
+    this._refreshSideAccessories(full, picked);
+  }
+  scan(keys, v) {
+    if (keys && !keys[key]) return;
+    if (this.power) this.sendRemoteFunction(key);
+  }
+}`;
+  const patched = transformBraviaIndexJs(sampleBraviaJs);
+  assert.ok(patched.startsWith(SONY_BUTTONS_PATCH_MARKER));
+  for (const expected of [
+    "uri: 'ircc:Up'",
+    "uri: 'ircc:Down'",
+    "uri: 'ircc:Left'",
+    "uri: 'ircc:Right'",
+    "uri: 'ircc:Confirm'",
+    "uri: 'ircc:Return'",
+    "uri: 'ircc:VolumeUp'",
+    "uri: 'ircc:VolumeDown'",
+    "uri: 'ircc:Mute'",
+    "uri: 'ircc:Play'",
+    "uri: 'ircc:Pause'",
+    "uri: 'ircc:Rewind'",
+    "uri: 'ircc:Forward'",
+    '!v.alwaysButton',
+    "String(c[1] || '').indexOf('ircc:') === 0"
+  ]) {
+    assert.ok(patched.includes(expected), `Missing ${expected}`);
+  }
+  assert.ok(!patched.includes('if (this.power) this.sendRemoteFunction(key);'));
+  assert.equal(transformBraviaIndexJs(patched), patched);
 });

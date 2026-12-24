@@ -71,6 +71,24 @@ When **TELUS Security** is already set up, rerunning the scripts below **never m
     ```
     *(Or from local clone: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac`)*
 
+### Optional — Individual Sony Bravia Navigation, Volume, Mute & Playback Buttons in Apple Home
+
+By default, iPhone / iPad **Control Center → Remote** already gives you D-pad navigation, Play/Pause, Back, and physical side-button volume. If you **also** want clickable individual buttons (**`Nav Up`**, **`Nav Down`**, **`Nav Left`**, **`Nav Right`**, **`Select OK`**, **`Back`**, **`Home Menu`**, **`Exit`**, **`Volume Up`**, **`Volume Down`**, **`Mute Toggle`**, **`Play`**, **`Pause`**, **`Stop`**, **`Rewind`**, **`Fast Forward`**, **`Previous Track`**, **`Next Track`**) plus a dedicated **`<TV Name> Volume` slider** (`fan` type so *"Hey Siri, turn off all the lights"* never mutes your TV) and **`<TV Name> Mute` switch** directly inside the **Apple Home** app (Mac, iPhone, iPad, and Siri), run:
+
+- **MacBook Pro (Primary):**
+  ```sh
+  bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/sony-buttons-mac.command)
+  ```
+  *(Pass `--disable` anytime to turn the extra tiles off: `./sony-buttons-mac.command --disable`)*
+
+- **Windows PC (Secondary):**
+  ```powershell
+  irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/sony-buttons-windows.ps1 | iex
+  ```
+  *(Pass `-Disable` anytime to turn the extra tiles off: `powershell -ExecutionPolicy Bypass -File .\sony-buttons-windows.ps1 -Disable`)*
+
+After running on your Primary machine, open **Apple Home → `+` → Add Accessory → More Options...**, tap **`<TV Name> Volume`** and **`<TV Name> Functions`**, and enter the **8-digit Homebridge setup PIN** from `http://localhost:8581`. Your **TELUS Security** login, 2FA cookie, and 15 security devices are never touched.
+
 ---
 
 ## What Works in Apple Home (Current Setup)
@@ -175,6 +193,7 @@ While running on a MacBook Pro or Windows PC, accessories show *"No Response"* o
 
 - [start-mac.command](start-mac.command) — 1-command automatic setup & auto-start launcher for macOS (MacBook Pro / Mac)
 - [start-windows.ps1](start-windows.ps1) & [start-windows.cmd](start-windows.cmd) — 1-command automatic setup & auto-start launcher for Windows
+- [sony-buttons-mac.command](sony-buttons-mac.command) & [sony-buttons-windows.ps1](sony-buttons-windows.ps1) — Optional 1-command installers to expose individual Sony Bravia Navigation, Volume slider, Mute, and Playback buttons directly in Apple Home (macOS & Windows)
 - [pair-qolsys.md](pair-qolsys.md) — Step-by-step TELUS (`Alarm.com`) & local Qolsys pairing + Child Bridge QR guide
 - [cameras.md](cameras.md) — Hardware & live-video guide for `ADC-V723`, `ADC-V722W`, and `ADC-VDB105` (`ADCVDB105`)
 - [docker-compose.yml](docker-compose.yml) — Always-on NAS Docker Compose stack (Homebridge + optional Scrypted `cameras` profile)

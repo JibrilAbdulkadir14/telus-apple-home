@@ -796,3 +796,134 @@ export function mergeSmartHomePlatforms(configObj, { discoveredSonyTvs = [], mak
     platforms
   };
 }
+
+export const SONY_BUTTONS_PATCH_MARKER = '// TELUS-SONY-BUTTONS-PATCH-V1';
+
+export function configureSonyBraviaButtons(configObj, { enable = true } = {}) {
+  if (!configObj || typeof configObj !== 'object' || Array.isArray(configObj)) {
+    throw new Error('Homebridge config must be a JSON object.');
+  }
+  const platforms = Array.isArray(configObj.platforms) ? configObj.platforms.map(p => (p && typeof p === 'object' ? { ...p } : p)) : [];
+  const braviaIdx = platforms.findIndex(p => p && p.platform === 'BraviaPlatform');
+  if (braviaIdx < 0) {
+    throw new Error('BraviaPlatform is not configured yet. Run start-mac.command or start-windows.ps1 with your Sony TV powered on first.');
+  }
+  const bravia = { ...platforms[braviaIdx] };
+  const tvs = Array.isArray(bravia.tvs) ? bravia.tvs.map(tv => {
+    if (!tv || typeof tv !== 'object') return tv;
+    if (enable) {
+      return {
+        ...tv,
+        soundoutput: tv.soundoutput || 'speaker',
+        volumeAccessory: true,
+        volumeAccessoryType: tv.volumeAccessoryType || 'fan',
+        muteSwitch: true,
+        volumeUI: tv.volumeUI !== false,
+        functionsAccessory: true
+      };
+    }
+    return {
+      ...tv,
+      volumeAccessory: false,
+      muteSwitch: false,
+      functionsAccessory: false
+    };
+  }) : [];
+  bravia.tvs = tvs;
+  platforms[braviaIdx] = bravia;
+  return {
+    ...configObj,
+    platforms
+  };
+}
+
+export function transformBraviaIndexJs(source) {
+  if (typeof source !== 'string' || !source.includes('const VIRTUAL_INPUTS = [')) {
+    throw new Error('Unexpected homebridge-bravia-enhanced index.js layout.');
+  }
+  if (source.startsWith(SONY_BUTTONS_PATCH_MARKER)) return source;
+
+  let next = source.replace(/\r\n/g, '\n');
+
+  next = next.replace(
+    `const VIRTUAL_INPUTS = [
+  { name: 'Teletext', uri: 'ircc:Teletext' },`,
+    `const VIRTUAL_INPUTS = [
+  { name: 'Nav Up', uri: 'ircc:Up', alwaysButton: true },
+  { name: 'Nav Down', uri: 'ircc:Down', alwaysButton: true },
+  { name: 'Nav Left', uri: 'ircc:Left', alwaysButton: true },
+  { name: 'Nav Right', uri: 'ircc:Right', alwaysButton: true },
+  { name: 'Select OK', uri: 'ircc:Confirm', alwaysButton: true },
+  { name: 'Back', uri: 'ircc:Return', alwaysButton: true },
+  { name: 'Exit', uri: 'ircc:Exit', alwaysButton: true },
+  { name: 'Volume Up', uri: 'ircc:VolumeUp', alwaysButton: true },
+  { name: 'Volume Down', uri: 'ircc:VolumeDown', alwaysButton: true },
+  { name: 'Mute Toggle', uri: 'ircc:Mute', alwaysButton: true },
+  { name: 'Play', uri: 'ircc:Play', alwaysButton: true },
+  { name: 'Pause', uri: 'ircc:Pause', alwaysButton: true },
+  { name: 'Stop', uri: 'ircc:Stop', alwaysButton: true },
+  { name: 'Rewind', uri: 'ircc:Rewind', alwaysButton: true },
+  { name: 'Fast Forward', uri: 'ircc:Forward', alwaysButton: true },
+  { name: 'Previous Track', uri: 'ircc:Prev', alwaysButton: true },
+  { name: 'Next Track', uri: 'ircc:Next', alwaysButton: true },
+  { name: 'Teletext', uri: 'ircc:Teletext' },`
+  );
+
+  next = next.replace(
+    `const IRCC_FALLBACK = {
+  Teletext: 'AAAAAQAAAAEAAAA/Aw==',`,
+    `const IRCC_FALLBACK = {
+  Up: 'AAAAAQAAAAEAAAB0Aw==',
+  Down: 'AAAAAQAAAAEAAAB1Aw==',
+  Left: 'AAAAAQAAAAEAAAA0Aw==',
+  Right: 'AAAAAQAAAAEAAAAzAw==',
+  Confirm: 'AAAAAQAAAAEAAABlAw==',
+  Return: 'AAAAAgAAAJcAAAAjAw==',
+  Exit: 'AAAAAQAAAAEAAABjAw==',
+  VolumeUp: 'AAAAAQAAAAEAAAASAw==',
+  VolumeDown: 'AAAAAQAAAAEAAAATAw==',
+  Mute: 'AAAAAQAAAAEAAAAUAw==',
+  Play: 'AAAAAgAAAJcAAAAaAw==',
+  Pause: 'AAAAAgAAAJcAAAAZAw==',
+  Stop: 'AAAAAgAAAJcAAAAYAw==',
+  Rewind: 'AAAAAgAAAJcAAAAbAw==',
+  Forward: 'AAAAAgAAAJcAAAAcAw==',
+  Prev: 'AAAAAgAAAJcAAAA8Aw==',
+  Next: 'AAAAAgAAAJcAAAA9Aw==',
+  Teletext: 'AAAAAQAAAAEAAAA/Aw==',`
+  );
+
+  next = next.replace(
+    `  _initSideAccessories() {
+    if (!this.appsAccessory && !this.recordingsAccessory && !this.functionsAccessory) return;
+    const full = this._readFullScanCache();
+    const selUris = this.getSelectedChannelUris();
+    const picked = selUris.length ? this.getSelectedChannelsFromList(full, selUris) : full;
+    this._refreshSideAccessories(full, picked);
+  }`,
+    `  _initSideAccessories() {
+    if (!this.appsAccessory && !this.recordingsAccessory && !this.functionsAccessory) return;
+    const full = this._readFullScanCache();
+    if (this.functionsAccessory && !full.some((c) => Array.isArray(c) && String(c[1] || '').indexOf('ircc:') === 0)) {
+      VIRTUAL_INPUTS.forEach((v) => {
+        if (!v.needs) full.push([v.name, v.uri, Characteristic.InputSourceType.OTHER]);
+      });
+    }
+    const selUris = this.getSelectedChannelUris();
+    const picked = selUris.length ? this.getSelectedChannelsFromList(full, selUris) : full;
+    this._refreshSideAccessories(full, picked);
+  }`
+  );
+
+  next = next.replace(
+    'if (keys && !keys[key]) return;',
+    'if (keys && !keys[key] && !v.alwaysButton) return;'
+  );
+
+  next = next.replace(
+    'if (this.power) this.sendRemoteFunction(key);',
+    'this.sendRemoteFunction(key);'
+  );
+
+  return `${SONY_BUTTONS_PATCH_MARKER}\n${next}`;
+}
