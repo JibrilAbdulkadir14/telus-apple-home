@@ -11,7 +11,7 @@ fi
 
 echo "=================================================================="
 echo "  Sony Bravia TV — Individual Apple Home Buttons (macOS Setup)    "
-echo "  Navigation • Volume Slider • Mute • Playback (Zero TELUS Touch) "
+echo "  Navigation • Volume Buttons • Mute • Playback (Zero TELUS Touch) "
 echo "=================================================================="
 echo ""
 
@@ -92,8 +92,7 @@ for (const tv of bravia.tvs) {
   if (!tv || typeof tv !== "object") continue;
   if (enable) {
     tv.soundoutput = tv.soundoutput || "speaker";
-    tv.volumeAccessory = true;
-    tv.volumeAccessoryType = tv.volumeAccessoryType || "fan";
+    tv.volumeAccessory = false;
     tv.muteSwitch = true;
     if (tv.volumeUI === undefined) tv.volumeUI = true;
     tv.functionsAccessory = true;
@@ -118,7 +117,7 @@ echo ""
 if [[ "$MODE" == "enable" ]]; then
   echo "Done! Individual Sony Bravia controls are now published:"
   echo "  1. Open Apple Home on your iPhone -> tap '+' -> Add Accessory -> More Options..."
-  echo "  2. Tap '<TV Name> Volume' (Volume slider + Mute switch) and '<TV Name> Functions'"
+  echo "  2. Tap '<TV Name> Mute' and '<TV Name> Functions'"
   echo "     (Nav Up/Down/Left/Right/Select/Back/Home/Exit, Volume Up/Down/Mute, Play/Pause/Stop/Rewind/Fast Forward/Prev/Next)"
   echo "     and enter your 8-digit Homebridge setup PIN from http://localhost:8581."
   echo "  3. Optional: run 'start-windows.ps1 -ResyncFromMac' + 'sony-buttons-windows.ps1' on Windows to mirror Secondary."

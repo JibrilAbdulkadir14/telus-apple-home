@@ -1,0 +1,72 @@
+const test=require('node:test'), assert=require('node:assert/strict')
+const fs=require('node:fs'), os=require('node:os'), path=require('node:path')
+const {spawnSync}=require('node:child_process')
+const {action,remote,sony}=require('./sony-telus.cjs')
+const input='extInput:hdmi?port=2'
+const tvs=['Family room TV','Bedroom TV'].map((name,i)=>({name,ip:'192.168.1.'+(100+i),psk:'mock',volumeAccessory:true,volumeAccessoryType:i?'fan':'lightbulb',muteSwitch:true,functionsAccessory:true}))
+test('cleanup preserves all other settings, saves private backup, repeats safely',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'test-sony-'))
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ const base=path.join(dir,'.homebridge'), file=path.join(base,'config.json')
+ fs.mkdirSync(base)
+ const cfg={platforms:[{platform:'Dyson',fan:true},{platform:'BraviaPlatform',tvs:structuredClone(tvs)},{platform:'Alarm',active:true}]}
+ const raw=JSON.stringify(cfg)
+ fs.writeFileSync(file,raw)
+ const run=()=>spawnSync(process.execPath,[path.join(__dirname,'sony-telus.cjs'),'--clean'],{env:{...process.env,HOME:dir,USERPROFILE:dir}})
+ assert.equal(run().status,0)
+ cfg.platforms[1].tvs.forEach(tv=>tv.volumeAccessory=false)
+ assert.deepEqual(JSON.parse(fs.readFileSync(file)),cfg)
+ assert.equal(run().status,0)
+ const backups=fs.readdirSync(base).filter(n=>n.startsWith('sony-volume-'))
+ assert.equal(backups.length,1)
+ const copy=path.join(base,backups[0],'before.json')
+ assert.equal(fs.readFileSync(copy,'utf8'),raw)
+ if(process.platform!=='win32')assert.equal(fs.statSync(copy).mode&63,0)
+ fs.writeFileSync(file,'{')
+ assert.notEqual(run().status,0)
+ assert.equal(fs.readFileSync(file,'utf8'),'{')
+})
+test('Sony TV commands and HDMI guard',async()=>{
+ const calls=[]
+ const call=async(...a)=>{calls.push(a);return {uri:input}}
+ await action(call,'telus',null,input)
+ assert.deepEqual(calls.pop(),['avContent','setPlayContent',[{uri:input}]])
+ for(const cmd of ['up','down']){
+   await action(call,cmd,null,input)
+   assert.equal(calls.pop()[0],'IRCC')
+   assert.equal(calls.pop()[1],'getPlayingContentInfo')
+ }
+ await assert.rejects(action(call,'up',null,'extInput:hdmi?port=1'))
+ assert.equal(calls.length,1)
+ await assert.rejects(action(call,'volume',101))
+ await assert.rejects(action(call,'telus',null,null))
+ await action(call,'volume',12)
+ assert.equal(calls.pop()[2][0].volume,'12')
+})
+test('browser token, wrong origin, bedroom isolation and simulated Sony rejection',async t=>{
+ const client=global.fetch
+ const messages=[]
+ t.mock.method(console,'log',(...a)=>messages.push(a))
+ const server=remote(tvs,0,input,'127.0.0.1')
+ t.after(()=>server.close())
+ await require('node:events').once(server,'listening')
+ const url=new URL(messages[0][0].split('\n').pop())
+ const html=await (await client(url)).text()
+ new Function(html.split('<script>')[1].split('</script>')[0])
+ assert(!html.includes(url.hash.slice(1)))
+ const post=(i,cmd,key=url.hash.slice(1),origin=url.origin)=>client(url.origin+'/control',{method:'POST',headers:{authorization:'Bearer '+key,origin},body:JSON.stringify({i,cmd})})
+ assert.equal((await post(0,'up','wrong')).status,403)
+ assert.equal((await post(0,'up',url.hash.slice(1),'https://example.org')).status,403)
+ const requests=[]
+ t.mock.method(global,'fetch',async (uri,opts)=>{
+   requests.push(uri)
+   if(uri.endsWith('IRCC'))return new Response('<Fault/>')
+   return Response.json({result:[uri.endsWith('audio')?[{target:'speaker',volume:15}]:{uri:input}]})
+ })
+ assert.equal((await post(1,'up')).status,400)
+ assert.equal(requests.length,0)
+ assert.equal((await (await post(1,'read')).json()).volume,15)
+ assert.equal((await post(0,'up')).status,400)
+ assert.equal(requests.at(-1),'http://192.168.1.100/sony/IRCC')
+ assert.throws(()=>sony({...tvs[0],ip:'example.org'}))
+})

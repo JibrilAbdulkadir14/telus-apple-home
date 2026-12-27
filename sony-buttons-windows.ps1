@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host "  Sony Bravia TV — Individual Apple Home Buttons (Windows Setup)  " -ForegroundColor Cyan
-Write-Host "  Navigation • Volume Slider • Mute • Playback (Zero TELUS Touch) " -ForegroundColor Cyan
+Write-Host "  Navigation • Volume Buttons • Mute • Playback (Zero TELUS Touch) " -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -118,8 +118,7 @@ for (const tv of bravia.tvs) {
   if (!tv || typeof tv !== 'object') continue;
   if (enable) {
     tv.soundoutput = tv.soundoutput || 'speaker';
-    tv.volumeAccessory = true;
-    tv.volumeAccessoryType = tv.volumeAccessoryType || 'fan';
+    tv.volumeAccessory = false;
     tv.muteSwitch = true;
     if (tv.volumeUI === undefined) tv.volumeUI = true;
     tv.functionsAccessory = true;
@@ -158,9 +157,9 @@ if ($hbChildProc) {
 Write-Host ""
 if (-not $Disable) {
   Write-Host "Done! Individual Sony Bravia controls are configured on Windows:" -ForegroundColor Green
-  Write-Host "  - If MacBook Pro is your Primary, run sony-buttons-mac.command on MacBook first, add '<TV Name> Volume' & '<TV Name> Functions'"
+  Write-Host "  - If MacBook Pro is your Primary, run sony-buttons-mac.command on MacBook first, add '<TV Name> Mute' & '<TV Name> Functions'"
   Write-Host "    once in Apple Home (+ -> Add Accessory -> More Options), then run 'start-windows.ps1 -ResyncFromMac' + this script on Windows."
-  Write-Host "  - If running standalone on Windows, open Apple Home -> '+' -> Add Accessory -> More Options and add '<TV Name> Volume' & '<TV Name> Functions'."
+  Write-Host "  - If running standalone on Windows, open Apple Home -> '+' -> Add Accessory -> More Options and add '<TV Name> Mute' & '<TV Name> Functions'."
 } else {
   Write-Host "Done! Extra Sony Bravia button accessories have been disabled on Windows." -ForegroundColor Green
 }
