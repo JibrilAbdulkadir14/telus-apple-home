@@ -2,9 +2,13 @@
 
 Bring your **TELUS SmartHome Security** system (Qolsys IQ Panel, sensors, smart locks, thermostat, and smart home devices) into **Apple Home** using [Homebridge](https://homebridge.io/)—**with zero VirtualBox / VM required** on **macOS (MacBook Pro)** or **Windows**, automatic background startup after every reboot, and a 1-click backup path to an always-on **NAS** later.
 
-> **Verified Live Setup:** Running natively on **MacBook Pro** (`launchd` auto-start) and paired with **iPhone Apple Home**, bridging **15 TELUS devices**: Qolsys Security Panel (`Stay` / `Away` / `Off`), Front Door Smart Lock, Front / Garage / Patio Door & Window Contact Sensors, Living Room & Basement Motion Sensors, Upstairs Smoke & Basement CO Detectors, Home Thermostat, and Camera / Doorbell Motion Alerts.
+> **Generic setup:** Each installation uses its owner's own Homebridge configuration and supported TELUS / Alarm.com account. No credentials or pairing data are included in the repository.
 
 ---
+
+## Security before installation
+
+Clone or download a reviewed revision, inspect the scripts, and run only the local copies from the repository directory. Do not pipe live internet downloads into Bash or PowerShell. Use a unique Homebridge admin password, enable UI authentication and available MFA, never forward Homebridge/plugin ports to the internet, and configure your own provider login only through your local Homebridge UI. Keep backups encrypted at rest and transfer them through a trusted encrypted channel or removable drive. No installer needs your provider password, session token or MFA cookie. Existing configured plugins will authenticate as usual using their local settings.
 
 ## Full Setup — Set Up Everything (MacBook Primary + Windows Secondary)
 
@@ -13,13 +17,13 @@ Bring your **TELUS SmartHome Security** system (Qolsys IQ Panel, sensors, smart 
 Open **Terminal** (`Cmd + Space` -> type `Terminal` -> press Enter) and paste this **single command**:
 
 ```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
+bash ./start-mac.command
 ```
 
 What [start-mac.command](start-mac.command) does automatically:
 1. Downloads, SHA-256-verifies, and installs **Node.js 24 LTS** if Node 20+ is not already installed.
 2. Installs **Homebridge**, **Homebridge UI**, **[`homebridge-node-alarm-dot-com`](https://www.npmjs.com/package/homebridge-node-alarm-dot-com)** (TELUS / Alarm.com), **[`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys)** (local Qolsys Control4), **[`homebridge-bravia-enhanced`](https://www.npmjs.com/package/homebridge-bravia-enhanced)** (Sony Bravia TVs), and **[`homebridge-dyson-pure-cool`](https://www.npmjs.com/package/homebridge-dyson-pure-cool)** (Dyson Smart Home).
-3. Optionally pre-configures your TELUS / Alarm.com login and isolated **Child Bridges** (`Ciao` mDNS) locally in `~/.homebridge/config.json` (`0600` permissions—never stored in Git).
+3. Leaves your TELUS / Alarm.com login to your local Homebridge UI; existing configurations are preserved.
 4. Registers the macOS **`launchd` background service** (`hb-service`) so Homebridge **starts automatically every time your MacBook turns on**, then opens **`http://localhost:8581`** in your browser.
 5. Follow [Pair TELUS / Qolsys and Apple Home](pair-qolsys.md) to scan the **Child Bridge QR code** into Apple Home on your iPhone.
 
@@ -27,10 +31,10 @@ What [start-mac.command](start-mac.command) does automatically:
 
 ### 2. Start on Windows (Secondary Standby Valve — Zero Manual Downloads & Auto-Starts on Boot)
 
-Open **PowerShell** (Start -> type `PowerShell`) on a Windows 10/11 PC connected to your home Wi-Fi/Ethernet (leave your MacBook open on Wi-Fi for ~30s on first run so Windows pulls your MacBook pairings automatically) and paste this **single command**:
+Open **PowerShell** (Start -> type `PowerShell`) on a Windows 10/11 PC connected to your home Wi-Fi/Ethernet and paste this **single command**:
 
 ```powershell
-irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-windows.ps1 | iex
+powershell -File .\start-windows.ps1
 ```
 
 *(Or clone the repository and double-click [start-windows.cmd](start-windows.cmd).)*
@@ -38,7 +42,7 @@ irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/s
 What [start-windows.ps1](start-windows.ps1) does automatically:
 1. Installs **Node.js LTS** automatically (`winget` first, with a direct **SHA-256-verified Node.js 24 LTS `.msi`** fallback if `winget` is unavailable) when Node 20+ is not already installed.
 2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, **`homebridge-qolsys`**, **`homebridge-bravia-enhanced`**, and **`homebridge-dyson-pure-cool`** using Windows OS root certificates (`--use-system-ca`) when supported.
-3. Pulls your existing MacBook Homebridge pairings over home Wi-Fi (zero QR re-scan), detects your physical home Wi-Fi/Ethernet adapter (skipping VPN, WSL, Hyper-V, and VirtualBox `192.168.56.1` adapters), and sets **`Ciao` mDNS** in `%USERPROFILE%\.homebridge\config.json`.
+3. Optionally restores a trusted, locally transferred Homebridge backup, detects your physical home Wi-Fi/Ethernet adapter (skipping VPN, WSL, Hyper-V, and VirtualBox `192.168.56.1` adapters), and sets **`Ciao` mDNS** in `%USERPROFILE%\.homebridge\config.json`.
 4. Registers automatic startup via your Windows **Startup folder** (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) or user logon **Scheduled Task** (`Homebridge-AutoStart`), configures local-subnet Windows Firewall rules if not already present, and opens **`http://localhost:8581`** in your browser.
 
 > **Important:** Windows includes the automatic **MacBook-First Standby Valve**—whenever your MacBook Pro wakes up on Wi-Fi, Windows pauses Homebridge within ~10 seconds so both computers never sign into Alarm.com at the same time.
@@ -47,35 +51,35 @@ What [start-windows.ps1](start-windows.ps1) does automatically:
 
 ## Sony Bravia TVs & Dyson Only — Quick Scripts (Option A & Option B)
 
-When **TELUS Security** is already set up, rerunning the scripts below **never modifies or touches** your TELUS / Alarm.com login, 2FA cookie, or 15 security accessories—it **only** discovers/updates your isolated **Sony Bravia TV Bridge** (`http://localhost:8999`) and **Dyson Smart Home Bridge** (`http://localhost:48000`).
+When **TELUS Security** is already set up, rerunning the scripts below **never modifies or touches** your TELUS / Alarm.com login, 2FA cookie, or configured security accessories—it **only** discovers/updates your isolated **Sony Bravia TV Bridge** (`http://localhost:8999`) and **Dyson Smart Home Bridge** (`http://localhost:48000`).
 
 - **Option A — Discover / update Sony Bravia TVs & Dyson directly on each machine (MacBook can stay closed when updating Windows locally):**
   - **MacBook Pro:**
     ```sh
-    bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
+    bash ./start-mac.command
     ```
   - **Windows PC:**
     ```powershell
-    irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-windows.ps1 | iex
+    powershell -File .\start-windows.ps1
     ```
-    *(Or from local clone: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1"`)*
+    *(Or from local clone: `powershell -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1"`)*
 
-- **Option B — Add / pair Sony Bravia TVs & Dyson on MacBook Pro first, then sync pairings to Windows over Wi-Fi (leave MacBook open on Wi-Fi for 30s):**
+- **Option B — Add / pair Sony Bravia TVs & Dyson on MacBook Pro first, then restore a trusted local backup on Windows:**
   - **1. MacBook Pro (Primary — discovers powered-on Sony TVs & configures Sony/Dyson Child Bridges):**
     ```sh
-    bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
+    bash ./start-mac.command
     ```
-  - **2. Windows PC (Secondary — pulls new Sony TV & Dyson pairings from MacBook over Wi-Fi):**
+  - **2. Windows PC (Secondary — restores a trusted local backup exported on Mac):**
     ```powershell
-    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-windows.ps1))) -ResyncFromMac
+    powershell -File .\start-windows.ps1 -ResyncFromMac -BackupPath "C:\path\to\your\homebridge-backup.tar.gz"
     ```
-    *(Or from local clone: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac`)*
+    *(Or from local clone: `powershell -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac -BackupPath "C:\path\to\your\homebridge-backup.tar.gz"`)*
 
 ### Family Room TELUS input and TV volume
 
 [Mac remote and setup instructions](SONY-TELUS.md) · [Node script](sony-telus.cjs)
 
-Use the 75-inch Sony's active HDMI input for TELUS and test channel forwarding. The browser remote offers speaker sliders for both TVs. Sony installers no longer create HomeKit fan or lamp volume tiles.
+Use your Sony TV's active HDMI input for TELUS and test channel forwarding. The browser remote offers speaker sliders for both TVs. Sony installers no longer create HomeKit fan or lamp volume tiles.
 
 ### Optional — Individual Sony Bravia Navigation, Volume, Mute & Playback Buttons in Apple Home
 
@@ -83,15 +87,15 @@ By default, iPhone / iPad **Control Center → Remote** already gives you D-pad 
 
 - **MacBook Pro (Primary):**
   ```sh
-  bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/sony-buttons-mac.command)
+  bash ./sony-buttons-mac.command
   ```
   *(Pass `--disable` anytime to turn the extra tiles off: `./sony-buttons-mac.command --disable`)*
 
 - **Windows PC (Secondary):**
   ```powershell
-  irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/sony-buttons-windows.ps1 | iex
+  powershell -File .\sony-buttons-windows.ps1
   ```
-  *(Pass `-Disable` anytime to turn the extra tiles off: `powershell -ExecutionPolicy Bypass -File .\sony-buttons-windows.ps1 -Disable`)*
+  *(Pass `-Disable` anytime to turn the extra tiles off: `powershell -File .\sony-buttons-windows.ps1 -Disable`)*
 
 After running on your Primary machine, open **Apple Home → `+` → Add Accessory → More Options...**, tap **`<TV Name> Mute`** and **`<TV Name> Functions`**, and enter the **8-digit Homebridge setup PIN** from `http://localhost:8581`. Your **TELUS Security** login, 2FA cookie, and 15 security devices are never touched.
 
@@ -113,7 +117,7 @@ After running on your Primary machine, open **Apple Home → `+` → Add Accesso
 
 ## Adding Sony Bravia TVs & Dyson Smart Home (Step-by-Step)
 
-Both Sony Bravia (`Sony Bravia TV Bridge`) and Dyson (`Dyson Smart Home Bridge`) run in **their own isolated Child Bridges**, so your existing **TELUS / Alarm.com** login, 2FA cookie, and 15 security accessories are **never** modified or affected.
+Both Sony Bravia (`Sony Bravia TV Bridge`) and Dyson (`Dyson Smart Home Bridge`) run in **their own isolated Child Bridges**, so your existing **TELUS / Alarm.com** login, 2FA cookie, and configured security accessories are **never** modified or affected.
 
 ### Step 1 — Run on Your MacBook Pro (Primary)
 
@@ -121,7 +125,7 @@ Both Sony Bravia (`Sony Bravia TV Bridge`) and Dyson (`Dyson Smart Home Bridge`)
 2. Open **Terminal** on your MacBook (`Cmd + Space` -> type `Terminal` -> press Enter) and run:
 
    ```sh
-   bash <(curl -fsSL https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-mac.command)
+   bash ./start-mac.command
    ```
 
 3. Enter your **Mac login password** if prompted. The script automatically discovers all powered-on Sony Bravia TVs on your Wi-Fi and assigns each TV its own port (`8999`, `8998`, ...).
@@ -141,21 +145,38 @@ Both Sony Bravia (`Sony Bravia TV Bridge`) and Dyson (`Dyson Smart Home Bridge`)
 
 ### Step 4 — Sync Sony Bravia & Dyson Pairings to Windows Secondary
 
-Once paired on your MacBook Pro, leave your MacBook open on Wi-Fi for ~30 seconds and run **Option B** on Windows **PowerShell** so Windows pulls your latest Sony Bravia & Dyson pairings automatically:
+Once paired on your primary Mac, export your own Homebridge backup from its local UI. Transfer it securely to Windows and run the following. Do not upload it to GitHub or a shared location:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JibrilAbdulkadir14/telus-apple-home/main/start-windows.ps1))) -ResyncFromMac
+powershell -File .\start-windows.ps1 -ResyncFromMac -BackupPath "C:\path\to\your\homebridge-backup.tar.gz"
 ```
 
-*(Or from local clone: `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac`)*
+*(Or from local clone: `powershell -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac -BackupPath "C:\path\to\your\homebridge-backup.tar.gz"`)*
 
 ---
+
+## Trusted local backup transfer (Mac to Windows)
+
+1. On the primary Mac, open the local Homebridge UI at `http://localhost:8581` and export your own backup using Backup & Restore.
+2. Connect a private encrypted removable drive or use another trusted encrypted transfer method. From your reviewed local checkout run:
+
+   ```sh
+   bash ./prepare-trusted-backup.command "$HOME/Downloads/homebridge-backup-example.tar.gz" "/Volumes/YourEncryptedDrive"
+   ```
+
+3. On Windows, copy the backup **and** its matching `.sha256` sidecar to a private local folder, then run:
+
+   ```powershell
+   powershell -File .\start-windows.ps1 -ResyncFromMac -BackupPath "C:\path\to\homebridge-backup-example.tar.gz"
+   ```
+
+The checksum confirms the archive matches the trusted checksum; it is not a signature. Only use an archive and checksum you personally created. Keep backups off GitHub and delete redundant copies when no longer needed. The primary/standby logic is unchanged.
 
 ## Restarting & Day-to-Day Operation
 
 ### MacBook Pro — Just Open Your MacBook and It Runs (`launchd` Verified)
 Once [start-mac.command](start-mac.command) has been run once, Homebridge is registered in macOS at `/Library/LaunchDaemons/com.homebridge.server.plist` with both **`RunAtLoad = true`** and **`KeepAlive = true`**:
-- **Opening the lid (wake from sleep):** You do **nothing**—don't open Terminal and don't open a browser. As soon as your MacBook wakes up and reconnects to your home Wi-Fi (~5–15 seconds), Homebridge reconnects in the background and all 15 TELUS devices come online on your iPhone automatically.
+- **Opening the lid (wake from sleep):** You do **nothing**—don't open Terminal and don't open a browser. As soon as your MacBook wakes up and reconnects to your home Wi-Fi (~5–15 seconds), Homebridge reconnects in the background and your configured TELUS devices come online on your iPhone automatically.
 - **After a full Shut Down / Restart:** Turn your MacBook on and unlock the initial macOS login screen (required on FileVault-encrypted Macs to unlock your SSD). `launchd` immediately starts Homebridge silently in the background, and if Homebridge ever crashes `KeepAlive` restarts it automatically.
 - **While the lid is closed (asleep) or away from home:** Devices in Apple Home simply pause (*"No Response"*) until you open your MacBook on home Wi-Fi again—you never have to re-scan QR codes.
 

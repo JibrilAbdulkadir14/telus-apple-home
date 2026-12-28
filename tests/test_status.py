@@ -110,9 +110,9 @@ class StatusInspectorTests(unittest.TestCase):
         resolved = status.default_storage_dir(
             platform_name="darwin",
             home=Path("/var/root"),
-            env={"SUDO_USER": "jibril"},
+            env={"SUDO_USER": "example-user"},
         )
-        self.assertEqual(resolved.as_posix(), "/Users/jibril/.homebridge")
+        self.assertEqual(resolved.as_posix(), "/Users/example-user/.homebridge")
 
     def test_cli_json_mode_without_network(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

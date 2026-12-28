@@ -231,84 +231,9 @@ if (!idx.startsWith(MARKER)) {
 ' </dev/tty
 fi
 
-HAS_ADC="0"
-if [[ -f "$CONFIG_FILE" ]]; then
-  HAS_ADC="$(CONFIG_FILE="$CONFIG_FILE" node -e '
-    const fs = require("node:fs");
-    try {
-      const c = JSON.parse(fs.readFileSync(process.env.CONFIG_FILE, "utf8"));
-      const ok = Array.isArray(c.platforms) && c.platforms.some(p => p.platform === "Alarmdotcom" || p.platform === "QolsysPanel");
-      process.stdout.write(ok ? "1" : "0");
-    } catch { process.stdout.write("0"); }
-  ')"
-fi
-
-if [[ "$HAS_ADC" == "0" ]] && [[ -r /dev/tty ]]; then
-  echo ""
-  echo "----------------------------------------------------------"
-  echo "  Optional: Pre-configure your TELUS / Alarm.com login    "
-  echo "  (Or press Enter to skip and set it up in the browser)   "
-  echo "----------------------------------------------------------"
-  read -r -p "Alarm.com Login Name: " HB_ADC_USER </dev/tty || HB_ADC_USER=""
-  if [[ -n "$HB_ADC_USER" ]]; then
-    read -r -s -p "Alarm.com Password: " HB_ADC_PASS </dev/tty || HB_ADC_PASS=""
-    echo ""
-    read -r -p "2FA Cookie (twoFactorAuthenticationId, or Enter if none): " HB_ADC_MFA </dev/tty || HB_ADC_MFA=""
-
-    CONFIG_FILE="$CONFIG_FILE" HB_ADC_USER="$HB_ADC_USER" HB_ADC_PASS="$HB_ADC_PASS" HB_ADC_MFA="$HB_ADC_MFA" node -e '
-      const fs = require("node:fs");
-      const crypto = require("node:crypto");
-      const file = process.env.CONFIG_FILE;
-      const hex = () => crypto.randomInt(0, 256).toString(16).toUpperCase().padStart(2, "0");
-      const makeMac = () => ["0E", hex(), hex(), hex(), hex(), hex()].join(":");
-      const makePin = () => {
-        const raw = String(crypto.randomInt(10000000, 100000000));
-        return `${raw.slice(0, 3)}-${raw.slice(3, 5)}-${raw.slice(5)}`;
-      };
-
-      let cfg = {};
-      if (fs.existsSync(file)) {
-        try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch { cfg = {}; }
-      }
-      const mainMac = cfg.bridge?.username || makeMac();
-      const suffix = mainMac.slice(-5).replace(":", "");
-      cfg.bridge = {
-        name: cfg.bridge?.name || `Homebridge ${suffix}`,
-        username: mainMac,
-        port: cfg.bridge?.port || 51826,
-        pin: cfg.bridge?.pin || makePin(),
-        advertiser: "ciao"
-      };
-      cfg.accessories = Array.isArray(cfg.accessories) ? cfg.accessories : [];
-      cfg.platforms = Array.isArray(cfg.platforms)
-        ? cfg.platforms.filter(p => p.platform !== "Alarmdotcom")
-        : [];
-      if (!cfg.platforms.some(p => p.platform === "config")) {
-        cfg.platforms.push({ name: "Config", port: 8581, platform: "config" });
-      }
-      const mfa = (process.env.HB_ADC_MFA || "").trim();
-      const adcBlock = {
-        name: "TELUS Security",
-        username: process.env.HB_ADC_USER.trim(),
-        password: process.env.HB_ADC_PASS,
-        useMFA: Boolean(mfa),
-        logLevel: 2,
-        platform: "Alarmdotcom",
-        _bridge: {
-          username: makeMac(),
-          port: crypto.randomInt(52001, 59000),
-          name: "TELUS Security Bridge"
-        }
-      };
-      if (mfa) adcBlock.mfaCookie = mfa;
-      cfg.platforms.push(adcBlock);
-      fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + "\n", { mode: 0o600 });
-    '
-    chmod 600 "$CONFIG_FILE"
-    unset HB_ADC_USER HB_ADC_PASS HB_ADC_MFA
-    echo "-> Saved TELUS Security + Child Bridge config to $CONFIG_FILE"
-  fi
-fi
+# Authentication is configured only in the locally installed Homebridge UI.
+# Do not collect or transmit provider credentials from this public installer.
+echo "-> Configure your own TELUS / Alarm.com credentials only in your local Homebridge UI; existing settings are preserved."
 
 echo "-> Scanning home Wi-Fi for Sony Bravia TVs & configuring isolated Sony/Dyson Child Bridges (zero touch to TELUS/Alarm.com)..."
 CONFIG_FILE="$CONFIG_FILE" node -e '

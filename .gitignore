@@ -22,3 +22,13 @@ auth.json
 *.tar.gz
 *.tgz
 *.zip
+# Additional local credential and backup formats
+session*.json
+credentials*.json
+*.pem
+*.pfx
+*.backup
+*.bak
+*.sha256
+macbook-valve.json
+valve.log

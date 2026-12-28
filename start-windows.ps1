@@ -1,5 +1,6 @@
 ﻿param(
-  [switch]$ResyncFromMac
+  [switch]$ResyncFromMac,
+  [string]$BackupPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,10 +11,10 @@ Write-Host "  TELUS Security -> Apple Home (Windows Secondary Standby Setup)  " 
 Write-Host "  MACBOOK PRO = PRIMARY  |  WINDOWS PC = AUTOMATIC STANDBY VALVE  " -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "How Automatic Wi-Fi Sync & MacBook-First Standby Valve Work:" -ForegroundColor Yellow
-Write-Host "  1. Automatic Wi-Fi Pairing Sync (ZERO manual .tar.gz copy & ZERO QR re-scan):"
-Write-Host "     Leave your MacBook Pro OPEN on home Wi-Fi while running this script once—Windows automatically"
-Write-Host "     finds your MacBook on Wi-Fi, pulls its live .tar.gz backup over Wi-Fi, and copies your iPhone pairing!"
+Write-Host "How Local Backup Restore & MacBook-First Standby Valve Work:" -ForegroundColor Yellow
+Write-Host "  1. Optional trusted local Homebridge backup restore:"
+Write-Host "     Export your own Homebridge backup locally and transfer it securely to Windows."
+Write-Host "     Use -ResyncFromMac -BackupPath <local archive>; no remote login or network backup download."
 Write-Host "  2. Automatic MacBook-First Standby Valve (MacBook ALWAYS comes first):"
 Write-Host "     - MacBook OPEN / ON  -> Windows automatically PAUSES Homebridge (within ~10s, zero double sign-in)."
 Write-Host "     - MacBook ASLEEP/OFF -> Windows automatically STARTS Secondary Homebridge (~30s after Mac sleeps)."
@@ -783,141 +784,8 @@ function Find-MacBookHomebridgeOnWifi {
   }
 }
 
-function Pull-BackupFromMacBookWifi {
-  param([Parameter(Mandatory = $true)][string]$MacIp)
-
-  $pullNodeScript = @'
-const fs = require('node:fs');
-const { pipeline } = require('node:stream/promises');
-
-const base = `http://${process.env.HB_MAC_IP}:8581`;
-const mode = process.env.HB_PULL_STAGE;
-
-(async () => {
-  if (mode === 'probe') {
-    const settingsRes = await fetch(`${base}/api/auth/settings`, { signal: AbortSignal.timeout(5000) });
-    const settings = settingsRes.ok ? await settingsRes.json() : {};
-    if (settings.formAuth === false) {
-      const noauth = await fetch(`${base}/api/auth/noauth`, { method: 'POST', signal: AbortSignal.timeout(5000) });
-      if (noauth.ok) {
-        const body = await noauth.json();
-        if (body?.access_token) { process.stdout.write(`TOKEN:${body.access_token}`); return; }
-      }
-    }
-    const defRes = await fetch(`${base}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'admin', password: 'admin' }),
-      signal: AbortSignal.timeout(6000)
-    });
-    if (defRes.ok) {
-      const body = await defRes.json();
-      if (body?.access_token) { process.stdout.write(`TOKEN:${body.access_token}`); return; }
-    }
-    process.stdout.write('NEED_LOGIN');
-    return;
-  }
-
-  if (mode === 'login') {
-    const payload = {
-      username: process.env.HB_MAC_USER || 'admin',
-      password: process.env.HB_MAC_PASS || ''
-    };
-    if (process.env.HB_MAC_OTP) payload.otp = process.env.HB_MAC_OTP;
-    const res = await fetch(`${base}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(8000)
-    });
-    if (res.status === 412) { process.stdout.write('NEED_OTP'); return; }
-    if (!res.ok) { process.stdout.write(`ERR:${res.status}`); return; }
-    const body = await res.json();
-    process.stdout.write(body?.access_token ? `TOKEN:${body.access_token}` : 'ERR:NO_TOKEN');
-    return;
-  }
-
-  if (mode === 'download') {
-    const res = await fetch(`${base}/api/backup/download`, {
-      headers: { Authorization: `Bearer ${process.env.HB_MAC_TOKEN}` },
-      signal: AbortSignal.timeout(30000)
-    });
-    if (!res.ok || !res.body) {
-      throw new Error(`HTTP ${res.status} downloading backup from MacBook`);
-    }
-    await pipeline(res.body, fs.createWriteStream(process.env.HB_MAC_OUT));
-    process.stdout.write('DOWNLOADED');
-  }
-})().catch(e => {
-  process.stderr.write(String(e?.message || e));
-  process.exit(1);
-});
-'@
-
-  $env:HB_MAC_IP = $MacIp
-  $token = ''
-  try {
-    $env:HB_PULL_STAGE = 'probe'
-    $probeOut = (Invoke-NodeCjs $pullNodeScript).Trim()
-    if ($probeOut.StartsWith('TOKEN:')) {
-      $token = $probeOut.Substring(6)
-    } else {
-      Write-Host ""
-      Write-Host "-> Sign in once to your MacBook's Homebridge UI (http://$($MacIp):8581) to pull its backup over Wi-Fi:" -ForegroundColor Cyan
-      for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $macUiUser = Read-Host "   MacBook Homebridge UI Username (press Enter for 'admin', or 's' to skip)"
-        if ($macUiUser -match '^(?i)s(?:kip)?$') { break }
-        if ([string]::IsNullOrWhiteSpace($macUiUser)) { $macUiUser = 'admin' }
-        $secUiPass = Read-Host "   MacBook Homebridge UI Password" -AsSecureString
-        $bstrUi = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secUiPass)
-        $macUiPass = ''
-        try { $macUiPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstrUi) }
-        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstrUi) }
-
-        $env:HB_PULL_STAGE = 'login'
-        $env:HB_MAC_USER = $macUiUser
-        $env:HB_MAC_PASS = $macUiPass
-        $env:HB_MAC_OTP = ''
-        $loginOut = (Invoke-NodeCjs $pullNodeScript).Trim()
-        if ($loginOut -eq 'NEED_OTP') {
-          $env:HB_MAC_OTP = Read-Host "   MacBook Homebridge UI 2FA Code"
-          $loginOut = (Invoke-NodeCjs $pullNodeScript).Trim()
-        }
-        Remove-Item Env:\HB_MAC_USER, Env:\HB_MAC_PASS, Env:\HB_MAC_OTP -ErrorAction SilentlyContinue
-
-        if ($loginOut.StartsWith('TOKEN:')) {
-          $token = $loginOut.Substring(6)
-          break
-        }
-        Write-Host "   Login rejected ($loginOut). Try again ($attempt/3), or type 's' to skip." -ForegroundColor Yellow
-      }
-    }
-
-    if ($token) {
-      Write-Host "-> Pulling live .tar.gz backup directly from your MacBook Pro ($MacIp) over Wi-Fi..." -ForegroundColor Cyan
-      $tmpArchive = Join-Path ([IO.Path]::GetTempPath()) ("macbook-wifi-backup-" + [guid]::NewGuid().ToString('N') + '.tar.gz')
-      try {
-        $env:HB_PULL_STAGE = 'download'
-        $env:HB_MAC_TOKEN = $token
-        $env:HB_MAC_OUT = $tmpArchive
-        $dlOut = (Invoke-NodeCjs $pullNodeScript).Trim()
-        if ($dlOut -ne 'DOWNLOADED' -or -not (Test-Path -LiteralPath $tmpArchive)) {
-          throw "Backup download did not complete."
-        }
-        Restore-HomebridgeBackupArchive -ArchivePath $tmpArchive -MacIp $MacIp
-        Write-Host "-> Synced all 15 TELUS devices & iPhone Apple Home pairing over Wi-Fi (ZERO QR scan or manual file copy needed)!" -ForegroundColor Green
-        return $true
-      } finally {
-        Remove-Item Env:\HB_MAC_TOKEN, Env:\HB_MAC_OUT -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $tmpArchive -Force -ErrorAction SilentlyContinue
-      }
-    }
-    return $false
-  } finally {
-    Remove-Item Env:\HB_MAC_IP, Env:\HB_PULL_STAGE, Env:\HB_MAC_USER, Env:\HB_MAC_PASS, Env:\HB_MAC_OTP, Env:\HB_MAC_TOKEN, Env:\HB_MAC_OUT -ErrorAction SilentlyContinue
-  }
-}
-
+# Backups contain private provider credentials and Apple Home pairing material.
+# Never authenticate to another Homebridge instance or fetch backups over HTTP.
 $alreadySyncedAt = ''
 if (Test-Path -LiteralPath $valveMetaFile) {
   try {
@@ -926,59 +794,45 @@ if (Test-Path -LiteralPath $valveMetaFile) {
 }
 $persistDir = Join-Path $storageDir 'persist'
 $hasLocalPairing = [bool]((Test-Path -LiteralPath $persistDir) -and (Get-ChildItem -LiteralPath $persistDir -Filter 'AccessoryInfo.*.json' -File -ErrorAction SilentlyContinue))
-
-$syncedNow = $false
-if ($ResyncFromMac -or (-not $alreadySyncedAt -and -not $hasLocalPairing)) {
-  Write-Host "-> Scanning home Wi-Fi for your MacBook Pro Homebridge (one-time initial sync)..."
-  $foundMacIp = Find-MacBookHomebridgeOnWifi
-  if (-not $foundMacIp) {
-    try {
-      Write-Host ""
-      Write-Host "-> MacBook Pro was not detected awake on Wi-Fi yet." -ForegroundColor Yellow
-      $wakeInput = Read-Host "   Open your MacBook Pro lid so it joins Wi-Fi and press Enter to auto-sync over Wi-Fi (or enter MacBook IP, or 's' to skip)"
-      if ($wakeInput -notmatch '^(?i)s(?:kip)?$') {
-        $hintVal = $wakeInput.Trim()
-        for ($scanTry = 1; $scanTry -le 4; $scanTry++) {
-          Write-Host "   Scanning Wi-Fi for MacBook Pro ($scanTry/4)..."
-          $foundMacIp = Find-MacBookHomebridgeOnWifi -Hint $hintVal
-          if ($foundMacIp) { break }
-          Start-Sleep -Seconds 2
-        }
-      }
-    } catch {}
-  }
-
-  if ($foundMacIp) {
-    Write-Host "-> Found your MacBook Pro Homebridge on Wi-Fi at http://$($foundMacIp):8581 !" -ForegroundColor Green
-    try {
-      $syncedNow = Pull-BackupFromMacBookWifi -MacIp $foundMacIp
-    } catch {
-      Write-Host "-> Automatic Wi-Fi sync encountered an issue ($($_.Exception.Message)); continuing..." -ForegroundColor Yellow
-    }
-  }
-
-  if (-not $syncedNow) {
+if ($ResyncFromMac -or $BackupPath -or (-not $alreadySyncedAt -and -not $hasLocalPairing)) {
+  Write-Host "-> To transfer pairings, export your own Homebridge backup locally on the primary Mac and transfer it securely. The installer will never request a remote login." -ForegroundColor Yellow
+  if (-not $BackupPath) {
     $downloadsDir = Join-Path $env:USERPROFILE 'Downloads'
-    if ((Test-Path -LiteralPath $downloadsDir -ErrorAction SilentlyContinue) -and (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
+    if (Test-Path -LiteralPath $downloadsDir) {
       $latestBackup = Get-ChildItem -LiteralPath $downloadsDir -Filter 'homebridge-backup-*.tar.gz' -File -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
       if ($latestBackup) {
-        try {
-          Write-Host ""
-          $restoreAns = Read-Host "Found backup '$($latestBackup.Name)' in Downloads. Restore it now so iPhone pairs with zero QR re-scan? (y/N)"
-          if ($restoreAns -match '^(?i)y(?:es)?$') {
-            Restore-HomebridgeBackupArchive -ArchivePath $latestBackup.FullName
-            Write-Host "-> Restored backup '$($latestBackup.Name)' into $storageDir!" -ForegroundColor Green
-          }
-        } catch {
-          Write-Host "-> Backup restore skipped: $($_.Exception.Message)" -ForegroundColor Yellow
-        }
+        $restoreAns = Read-Host "Found backup '$($latestBackup.Name)' in Downloads. Restore only if you personally exported and securely transferred it (y/N)"
+        if ($restoreAns -match '^(?i)y(?:es)?$') { $BackupPath = $latestBackup.FullName }
       }
     }
+  }
+  if ($BackupPath) {
+    if (-not (Test-Path -LiteralPath $BackupPath -PathType Leaf) -or $BackupPath -notmatch '\.tar\.gz$') {
+      throw "Specify your own trusted local Homebridge .tar.gz backup using -BackupPath."
+    }
+    $artifact = Get-Item -LiteralPath $BackupPath -ErrorAction Stop
+    if ($artifact.FullName -notmatch '^[A-Za-z]:\\' -or ($artifact.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Copy the backup to a regular file on a local drive before restoring."
+    }
+    $BackupPath = $artifact.FullName
+    $checksumPath = "$BackupPath.sha256"
+    if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) {
+      throw "Missing backup checksum. Prepare the archive locally with prepare-trusted-backup.command first."
+    }
+    $expectedDigest = (Get-Content -LiteralPath $checksumPath -Raw).Trim()
+    if ($expectedDigest -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $BackupPath -Algorithm SHA256).Hash -ne $expectedDigest) {
+      throw "Backup checksum verification failed; no pairing state was restored."
+    }
+    Restore-HomebridgeBackupArchive -ArchivePath $BackupPath
+    Write-Host "-> Restored your local Homebridge backup. Keep the archive private." -ForegroundColor Green
+  } elseif ($ResyncFromMac) {
+    throw "No trusted local backup supplied; existing pairing state was not restored. Export your own Mac backup and rerun with -ResyncFromMac -BackupPath <local archive>."
+  } else {
+    Write-Host "-> No backup restored; configure your own account in the local Homebridge UI."
   }
 } else {
-  Write-Host "-> Local Apple Home pairing & 15-device config already present on Windows (zero MacBook touch needed)." -ForegroundColor Green
+  Write-Host "-> Local Apple Home pairing is already present; preserving existing account and pairing state." -ForegroundColor Green
 }
 
 # Detect primary physical home Wi-Fi or Ethernet interface (skipping VPN, WSL, Hyper-V, and VirtualBox 192.168.56.1).
@@ -1015,36 +869,12 @@ try {
 '@
 $hasPluginConfig = (Invoke-NodeCjs $checkCfgScript).Trim()
 
-$adcUser = ''
-$adcPassPlain = ''
-$adcMfa = ''
-
 if ($hasPluginConfig -eq '0') {
-  Write-Host ""
-  Write-Host "----------------------------------------------------------"
-  Write-Host "  Optional: Pre-configure your TELUS / Alarm.com login    "
-  Write-Host "  (Or press Enter to skip and restore MacBook backup UI)  "
-  Write-Host "----------------------------------------------------------"
-  try {
-    $adcUser = Read-Host "Alarm.com Login Name"
-    if (-not [string]::IsNullOrWhiteSpace($adcUser)) {
-      $secPass = Read-Host "Alarm.com Password" -AsSecureString
-      $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPass)
-      try { $adcPassPlain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
-      finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
-      $adcMfa = Read-Host "2FA Cookie (twoFactorAuthenticationId, or Enter if none)"
-    }
-  } catch {
-    $adcUser = ''
-  }
+  Write-Host "-> Set up your own TELUS / Alarm.com account only in the local Homebridge UI."
 } else {
-  Write-Host "-> Found existing TELUS / Qolsys config in $configFile (preserving login & pairing)."
+  Write-Host "-> Found existing TELUS / Qolsys config (preserving login and pairing)."
 }
-
 $env:HB_BIND_IFACE = $detectedAdapter
-$env:HB_ADC_USER = $adcUser
-$env:HB_ADC_PASS = $adcPassPlain
-$env:HB_ADC_MFA = $adcMfa
 $env:HB_STARTUP_OPTS = $startupOptsFile
 $env:HB_GLOBAL_MODULES = $globalModules
 $env:HB_USE_SYSTEM_CA = if ($useSystemCa) { '1' } else { '0' }
@@ -1202,34 +1032,14 @@ function lookupMac(ip) {
     cfg.platforms.push({ name: 'Config', port: 8581, platform: 'config' });
   }
 
-  const user = (process.env.HB_ADC_USER || '').trim();
-  if (user) {
-    cfg.platforms = cfg.platforms.filter(p => p.platform !== 'Alarmdotcom');
-    const mfa = (process.env.HB_ADC_MFA || '').trim();
-    const block = {
-      name: 'TELUS Security',
-      username: user,
-      password: process.env.HB_ADC_PASS || '',
-      useMFA: Boolean(mfa),
-      logLevel: 2,
-      platform: 'Alarmdotcom',
-      _bridge: {
+  // Retain existing provider configuration and pairing. No credentials are read from the installer environment.
+  for (const p of cfg.platforms) {
+    if (p && p.platform === 'Alarmdotcom' && !p._bridge) {
+      p._bridge = {
         username: makeMac(),
         port: crypto.randomInt(52001, 59000),
         name: 'TELUS Security Bridge'
-      }
-    };
-    if (mfa) block.mfaCookie = mfa;
-    cfg.platforms.push(block);
-  } else {
-    for (const p of cfg.platforms) {
-      if (p && p.platform === 'Alarmdotcom' && !p._bridge) {
-        p._bridge = {
-          username: makeMac(),
-          port: crypto.randomInt(52001, 59000),
-          name: 'TELUS Security Bridge'
-        };
-      }
+      };
     }
   }
 
@@ -1361,7 +1171,7 @@ function lookupMac(ip) {
 '@
   Invoke-NodeCjs $updateCfgScript | Write-Host
 } finally {
-  Remove-Item Env:\HB_STORAGE_CONFIG, Env:\HB_BIND_IFACE, Env:\HB_ADC_USER, Env:\HB_ADC_PASS, Env:\HB_ADC_MFA, Env:\HB_STARTUP_OPTS, Env:\HB_GLOBAL_MODULES, Env:\HB_USE_SYSTEM_CA -ErrorAction SilentlyContinue
+  Remove-Item Env:\HB_STORAGE_CONFIG, Env:\HB_BIND_IFACE, Env:\HB_STARTUP_OPTS, Env:\HB_GLOBAL_MODULES, Env:\HB_USE_SYSTEM_CA -ErrorAction SilentlyContinue
 }
 
 # Write MacBook-First Standby Valve supervisor (Windows is ALWAYS Secondary; MacBook Pro ALWAYS comes first).

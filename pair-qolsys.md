@@ -18,7 +18,7 @@ Primary TELUS accounts often sign in via **My TELUS Single Sign-On (SSO)**, whic
 1. Sign in at **`https://www.alarm.com`** on your computer.
 2. On the left sidebar, click **`Users`** -> click the **`Manage Logins`** tab at the top -> click **`+ Add a Login`**.
    - *(Note: be sure to click the **`Manage Logins`** tab at the top, not `+ Add User` on the keypad PIN tab!)*
-3. Enter a secondary email address (avoid `+` signs—use a second email like `@icloud.com` or a Gmail dot alias) and choose a **Login Name** (e.g., `jibril-homebridge`), select **`Full Control`**, and click **Save**.
+3. Enter a secondary email address (avoid `+` signs—use a second email like `@icloud.com` or a Gmail dot alias) and choose a **Login Name** (e.g., `my-homebridge`), select the least-privileged role that supports the devices and controls you actually need, and click **Save**. Use full control only if necessary and understood.
 4. Open the welcome/reset link emailed by Alarm.com in an Incognito window (`Ctrl/Cmd + Shift + N`) and set a standalone password.
 5. **If Two-Factor Authentication (2FA) is enabled on that login:**
    - Sign into `https://www.alarm.com/login.aspx` on your computer, enter the 2FA code, and check **"Trust this device"**.
@@ -27,7 +27,7 @@ Primary TELUS accounts often sign in via **My TELUS Single Sign-On (SSO)**, whic
 
 ### 2. Configure `Homebridge Node Alarm Dot Com`
 
-*(Skip this step if you already entered your login when prompted by `start-mac.command` or `start-windows.ps1`.)*
+*(Configure your own account in the local Homebridge UI. The public installer never asks for a provider password or MFA cookie.)*
 
 1. In **`http://localhost:8581`**, open **`Plugins`** -> on **`Homebridge Node Alarm Dot Com`**, click **`Plugin Config`**.
 2. Fill in:

@@ -74,11 +74,11 @@ test('parseCliArgs handles --check and --adapter cleanly', () => {
 });
 
 test('resolveHomeDir preserves normal user home on macOS even under sudo', () => {
-  assert.equal(resolveHomeDir('darwin', '/var/root', { SUDO_USER: 'jibril' }), '/Users/jibril');
+  assert.equal(resolveHomeDir('darwin', '/var/root', { SUDO_USER: 'example-user' }), '/Users/example-user');
   assert.equal(resolveHomeDir('darwin', '/var/root', { SUDO_USER: 'root' }), '/var/root');
   assert.equal(resolveHomeDir('darwin', '/var/root', { SUDO_USER: '../etc' }), '/var/root');
-  assert.equal(resolveHomeDir('darwin', '/Users/jibril', {}), '/Users/jibril');
-  assert.equal(resolveHomeDir('win32', 'C:\\Users\\jibril', { SUDO_USER: 'other' }), 'C:\\Users\\jibril');
+  assert.equal(resolveHomeDir('darwin', '/Users/example-user', {}), '/Users/example-user');
+  assert.equal(resolveHomeDir('win32', 'C:\\Users\\example-user', { SUDO_USER: 'other' }), 'C:\\Users\\example-user');
 });
 
 test('updateBridgeConfig sets ciao advertiser and bind without losing existing config or credentials', () => {
@@ -136,13 +136,13 @@ test('writeUpdatedBridgeConfig writes atomically and cleans up on malformed JSON
 test('mergeStartupOptions preserves existing flags while adding plugin paths and system CA env', () => {
   const merged = mergeStartupOptions(
     { debugMode: true, env: { CUSTOM_FLAG: 'yes' } },
-    { globalModules: 'C:\\Users\\jibril\\AppData\\Roaming\\npm\\node_modules', useSystemCa: true }
+    { globalModules: 'C:\\Users\\example-user\\AppData\\Roaming\\npm\\node_modules', useSystemCa: true }
   );
   assert.equal(merged.debugMode, true);
   assert.equal(merged.insecureMode, true);
   assert.equal(merged.env.CUSTOM_FLAG, 'yes');
-  assert.equal(merged.env.UIX_CUSTOM_PLUGIN_PATH, 'C:\\Users\\jibril\\AppData\\Roaming\\npm\\node_modules');
-  assert.equal(merged.env.NODE_PATH, 'C:\\Users\\jibril\\AppData\\Roaming\\npm\\node_modules');
+  assert.equal(merged.env.UIX_CUSTOM_PLUGIN_PATH, 'C:\\Users\\example-user\\AppData\\Roaming\\npm\\node_modules');
+  assert.equal(merged.env.NODE_PATH, 'C:\\Users\\example-user\\AppData\\Roaming\\npm\\node_modules');
   assert.equal(merged.env.NODE_USE_SYSTEM_CA, '1');
   assert.equal(merged.env.NODE_OPTIONS, '--use-system-ca');
 });
