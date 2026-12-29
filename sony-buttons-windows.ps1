@@ -1,4 +1,4 @@
-param(
+﻿param(
   [switch]$Disable
 )
 
@@ -68,7 +68,7 @@ const fs = require('node:fs');
 const fp = process.env.HB_BRAVIA_INDEX;
 const MARKER = '// TELUS-SONY-BUTTONS-PATCH-V1';
 let src = fs.readFileSync(fp, 'utf8').replace(/\r\n/g, '\n');
-if (!src.startsWith(MARKER)) {
+if (!src.includes(MARKER)) {
   src = src.replace(
     "const VIRTUAL_INPUTS = [\n  { name: 'Teletext', uri: 'ircc:Teletext' },",
     "const VIRTUAL_INPUTS = [\n  { name: 'Nav Up', uri: 'ircc:Up', alwaysButton: true },\n  { name: 'Nav Down', uri: 'ircc:Down', alwaysButton: true },\n  { name: 'Nav Left', uri: 'ircc:Left', alwaysButton: true },\n  { name: 'Nav Right', uri: 'ircc:Right', alwaysButton: true },\n  { name: 'Select OK', uri: 'ircc:Confirm', alwaysButton: true },\n  { name: 'Back', uri: 'ircc:Return', alwaysButton: true },\n  { name: 'Exit', uri: 'ircc:Exit', alwaysButton: true },\n  { name: 'Volume Up', uri: 'ircc:VolumeUp', alwaysButton: true },\n  { name: 'Volume Down', uri: 'ircc:VolumeDown', alwaysButton: true },\n  { name: 'Mute Toggle', uri: 'ircc:Mute', alwaysButton: true },\n  { name: 'Play', uri: 'ircc:Play', alwaysButton: true },\n  { name: 'Pause', uri: 'ircc:Pause', alwaysButton: true },\n  { name: 'Stop', uri: 'ircc:Stop', alwaysButton: true },\n  { name: 'Rewind', uri: 'ircc:Rewind', alwaysButton: true },\n  { name: 'Fast Forward', uri: 'ircc:Forward', alwaysButton: true },\n  { name: 'Previous Track', uri: 'ircc:Prev', alwaysButton: true },\n  { name: 'Next Track', uri: 'ircc:Next', alwaysButton: true },\n  { name: 'Teletext', uri: 'ircc:Teletext' },"

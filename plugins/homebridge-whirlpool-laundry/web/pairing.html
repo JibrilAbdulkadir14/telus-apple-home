@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Pairing &amp; devices · Whirlpool Smart Laundry</title>
+  <link rel="stylesheet" href="/web/ui.css" />
+</head>
+<body>
+  <header class="hero">
+    <div class="in">
+      <div class="brand">
+        <div class="logo">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="2.5" width="18" height="19" rx="2.5"/><path d="M3 7h18"/><circle cx="12" cy="14.5" r="4.5"/><path d="M9.5 14.5c1-1.2 2-1.2 2.5 0s1.5 1.2 2.5 0"/></svg>
+        </div>
+        <div>
+          <b>Whirlpool Smart Laundry</b>
+          <small id="h-subline">Homebridge Child Bridge · Localhost Secured</small>
+        </div>
+      </div>
+      <h1>Pairing &amp; appliances</h1>
+      <div class="sub">Sign in once on this computer to automatically discover and pair your Whirlpool, Maytag, or KitchenAid Washer &amp; Dryer into Apple Home.</div>
+      <div class="chips" id="h-chips">
+        <span class="chip"><span class="spin"></span> Connecting…</span>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <div class="in">
+      <a href="/pair" class="active">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>
+        Pairing &amp; devices
+      </a>
+      <a href="#appliances-section">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6-6"/></svg>
+        Live status
+      </a>
+    </div>
+  </nav>
+
+  <main>
+    <section class="panel hidden" id="paired-card">
+      <div class="ok-hero">
+        <div class="big">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+        </div>
+        <div class="grow">
+          <h3 id="ok-title">Paired with Whirlpool</h3>
+          <p id="ok-sub">Your Washer &amp; Dryer are linked and exposed in the Whirlpool Laundry Child Bridge.</p>
+        </div>
+        <button class="btn btn-primary" id="rescan-btn" type="button">Rescan appliances</button>
+      </div>
+    </section>
+
+    <section class="panel" id="login-card">
+      <div class="ph">
+        <div class="si">
+          <svg class="ic" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>
+        </div>
+        <div class="grow">
+          <h2>Pair your Washer &amp; Dryer</h2>
+          <p>One-time step on this computer. Credentials are encrypted with AES-256-GCM inside your private local Homebridge vault and never written to <code>config.json</code>.</p>
+        </div>
+      </div>
+
+      <div class="steps">
+        <div class="step act" id="st1">
+          <div class="n">1</div>
+          <div><b>Connect in mobile app</b><span>Ensure your Washer &amp; Dryer are online in the Whirlpool or Maytag app.</span></div>
+        </div>
+        <div class="step" id="st2">
+          <div class="n">2</div>
+          <div><b>Sign in below</b><span>Choose your brand &amp; region and enter your account login.</span></div>
+        </div>
+        <div class="step" id="st3">
+          <div class="n">3</div>
+          <div><b>Auto-pair to HomeKit</b><span>Washer &amp; Dryer tiles appear automatically—no copy-pasting needed.</span></div>
+        </div>
+      </div>
+
+      <form id="pair-form" class="form-grid" autocomplete="off">
+        <div>
+          <label class="lb" for="brand">Brand</label>
+          <select class="inp" id="brand" name="brand">
+            <option value="whirlpool">Whirlpool</option>
+            <option value="maytag">Maytag</option>
+            <option value="kitchenaid">KitchenAid</option>
+          </select>
+        </div>
+        <div>
+          <label class="lb" for="region">Region</label>
+          <select class="inp" id="region" name="region">
+            <option value="US">North America (Canada &amp; US)</option>
+            <option value="EU">Europe (EU &amp; UK)</option>
+          </select>
+        </div>
+        <div>
+          <label class="lb" for="email">Account Email</label>
+          <input class="inp" id="email" name="email" type="email" placeholder="name@example.com" required />
+        </div>
+        <div>
+          <label class="lb" for="password">Account Password</label>
+          <input class="inp" id="password" name="password" type="password" placeholder="••••••••••••" required />
+        </div>
+        <div class="full" style="display:flex;justify-content:center;margin-top:6px">
+          <button class="btn btn-good btn-lg" id="pair-btn" type="submit">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+            Pair Washer &amp; Dryer
+          </button>
+        </div>
+      </form>
+      <p class="note" style="text-align:center;margin-top:12px">
+        After pairing here, scan the <b>Whirlpool Laundry Bridge</b> QR code in <code>http://localhost:8581</code> &rarr; <b>Plugins</b> &rarr; <b>Bridge Settings</b> on your iPhone.
+      </p>
+    </section>
+
+    <section class="panel" id="appliances-section">
+      <div class="ph">
+        <div class="si">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+        </div>
+        <div class="grow">
+          <h2>Discovered Laundry Appliances</h2>
+          <p id="app-sub">Live cycle, countdown timer, and door status from your Whirlpool account.</p>
+        </div>
+        <button class="btn btn-ghost" id="refresh-btn" type="button">Refresh</button>
+      </div>
+      <div class="cards" id="app-cards">
+        <div class="card"><div class="ct">Status</div><div class="cv sm">No appliances paired yet</div><div class="cs">Sign in above to discover your Washer &amp; Dryer</div></div>
+      </div>
+    </section>
+
+    <section class="panel hidden" id="danger-card">
+      <div class="danger-zone">
+        <div>
+          <b style="color:var(--bad)">Reset Whirlpool pairing</b>
+          <p>Deletes your locally encrypted Whirlpool session token and unlinks cached laundry appliances from this computer.</p>
+        </div>
+        <button class="btn btn-danger" id="unpair-btn" type="button">Delete pairing &amp; sign out</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>homebridge-whirlpool-laundry v1.0.0 · Bound strictly to 127.0.0.1 (this computer only)</span>
+    <span>Apple Home Child Bridge</span>
+  </footer>
+
+  <script src="/web/pairing.js"></script>
+</body>
+</html>

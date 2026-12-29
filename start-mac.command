@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "=========================================================="
 echo "  TELUS Security -> Apple Home (Automatic MacBook Setup)  "
@@ -87,9 +89,45 @@ if [[ "$NEED_DYSON" == "1" ]]; then
   sudo npm install -g homebridge-dyson-pure-cool@latest </dev/tty
 fi
 
+if [[ -d "$SCRIPT_DIR/plugins/homebridge-whirlpool-laundry" ]]; then
+  echo "-> Installing Whirlpool Smart Laundry Homebridge plugin (isolated Child Bridge)..."
+  sudo rm -rf "$NPM_GLOBAL_MODULES/homebridge-whirlpool-laundry"
+  sudo cp -R "$SCRIPT_DIR/plugins/homebridge-whirlpool-laundry" "$NPM_GLOBAL_MODULES/homebridge-whirlpool-laundry"
+  sudo chmod -R a+rX "$NPM_GLOBAL_MODULES/homebridge-whirlpool-laundry"
+fi
+
+if [[ -f "$SCRIPT_DIR/plugins/dyson-pair-ui/credentials-generator-website.js" && -d "$NPM_GLOBAL_MODULES/homebridge-dyson-pure-cool/src" ]]; then
+  echo "-> Upgrading Dyson pairing UI (http://localhost:48000/pair) to match Sony TV pairing & locking to localhost..."
+  sudo cp "$SCRIPT_DIR/plugins/dyson-pair-ui/credentials-generator-website.js" "$NPM_GLOBAL_MODULES/homebridge-dyson-pure-cool/src/credentials-generator-website.js"
+  sudo chmod 644 "$NPM_GLOBAL_MODULES/homebridge-dyson-pure-cool/src/credentials-generator-website.js"
+fi
+
+if [[ -f "$NPM_GLOBAL_MODULES/homebridge-bravia-enhanced/index.js" ]]; then
+  echo "-> Locking Sony Bravia pairing & channel web UI strictly to 127.0.0.1..."
+  sudo env "BRAVIA_SEC_INDEX=$NPM_GLOBAL_MODULES/homebridge-bravia-enhanced/index.js" node -e '
+const fs = require("node:fs");
+const fp = process.env.BRAVIA_SEC_INDEX;
+const MARKER = "// TELUS-BRAVIA-LOCALHOST-PATCH-V1";
+let src = fs.readFileSync(fp, "utf8").replace(/\r\n/g, "\n");
+if (!src.includes(MARKER) && src.includes("this.webServer = http.createServer")) {
+  src = src.replace(
+    "    this.webServer = http.createServer((req, res) => {",
+    "    this.webServer = http.createServer((req, res) => {\n      const _ra = String(req.socket?.remoteAddress || \"\");\n      const _loopback = _ra === \"127.0.0.1\" || _ra === \"::1\" || _ra === \"::ffff:127.0.0.1\";\n      const _host = String(req.headers?.host || \"\").trim().toLowerCase();\n      const _port = self.channelSelectorPort;\n      const _validHost = _host === \"localhost:\" + _port || _host === \"127.0.0.1:\" + _port || _host === \"[::1]:\" + _port || _host === \"localhost\" || _host === \"127.0.0.1\";\n      const _origin = String(req.headers?.origin || \"\").trim().toLowerCase();\n      const _validOrigin = !_origin || _origin === \"http://localhost:\" + _port || _origin === \"http://127.0.0.1:\" + _port || _origin === \"http://[::1]:\" + _port;\n      res.setHeader(\"X-Frame-Options\", \"DENY\");\n      res.setHeader(\"Referrer-Policy\", \"no-referrer\");\n      if (!_loopback || !_validHost || (req.method !== \"GET\" && req.method !== \"HEAD\" && !_validOrigin)) {\n        res.writeHead(403, { \"Content-Type\": \"text/plain; charset=utf-8\" });\n        res.end(\"Forbidden: localhost access only.\");\n        return;\n      }"
+  );
+  src = src.replace(
+    "this.webServer.listen(this.channelSelectorPort, \x270.0.0.0\x27, () => {",
+    "this.webServer.listen(this.channelSelectorPort, \x27127.0.0.1\x27, () => {"
+  );
+  fs.writeFileSync(fp, MARKER + "\n" + src, "utf8");
+}
+' </dev/tty
+fi
+
 STORAGE_DIR="$HOME/.homebridge"
 CONFIG_FILE="$STORAGE_DIR/config.json"
+STARTUP_OPTS_FILE="$STORAGE_DIR/.uix-hb-service-homebridge-startup.json"
 mkdir -p "$STORAGE_DIR"
+chmod 700 "$STORAGE_DIR" 2>/dev/null || true
 
 echo "-> Applying TELUS camera motion/vehicle alert patch..."
 ADC_PKG_DIR="$NPM_GLOBAL_MODULES/homebridge-node-alarm-dot-com"
@@ -235,8 +273,8 @@ fi
 # Do not collect or transmit provider credentials from this public installer.
 echo "-> Configure your own TELUS / Alarm.com credentials only in your local Homebridge UI; existing settings are preserved."
 
-echo "-> Scanning home Wi-Fi for Sony Bravia TVs & configuring isolated Sony/Dyson Child Bridges (zero touch to TELUS/Alarm.com)..."
-CONFIG_FILE="$CONFIG_FILE" node -e '
+echo "-> Scanning home Wi-Fi for Sony Bravia TVs & configuring isolated Sony/Dyson/Whirlpool Child Bridges (zero touch to TELUS/Alarm.com)..."
+CONFIG_FILE="$CONFIG_FILE" STARTUP_OPTS_FILE="$STARTUP_OPTS_FILE" NPM_GLOBAL_MODULES="$NPM_GLOBAL_MODULES" node -e '
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const dgram = require("node:dgram");
@@ -377,7 +415,13 @@ function lookupMac(ip) {
   cfg.accessories = Array.isArray(cfg.accessories) ? cfg.accessories : [];
   cfg.platforms = Array.isArray(cfg.platforms) ? cfg.platforms : [];
   if (!cfg.platforms.some(p => p && p.platform === "config")) {
-    cfg.platforms.push({ name: "Config", port: 8581, platform: "config" });
+    cfg.platforms.push({ name: "Config", port: 8581, platform: "config", host: "127.0.0.1", auth: "form" });
+  }
+  for (const p of cfg.platforms) {
+    if (p && p.platform === "config") {
+      p.host = "127.0.0.1";
+      p.auth = "form";
+    }
   }
 
   // Merge Sony Bravia TVs in isolated Child Bridge (never modifies Alarmdotcom).
@@ -453,10 +497,52 @@ function lookupMac(ip) {
   if (!Array.isArray(dysonBlock.devices)) dysonBlock.devices = [];
   if (dIdx >= 0) cfg.platforms[dIdx] = dysonBlock; else cfg.platforms.push(dysonBlock);
 
+  // Merge Whirlpool Smart Laundry (Washer & Dryer) in isolated Child Bridge (never modifies Alarmdotcom).
+  let wIdx = cfg.platforms.findIndex(p => p && p.platform === "WhirlpoolLaundryPlatform");
+  const prevW = wIdx >= 0 ? cfg.platforms[wIdx] : null;
+  const whirlpoolBlock = {
+    name: prevW?.name || "Whirlpool Laundry",
+    platform: "WhirlpoolLaundryPlatform",
+    brand: prevW?.brand || "whirlpool",
+    region: prevW?.region || "US",
+    pairingPort: prevW?.pairingPort || 48001,
+    pollInterval: prevW?.pollInterval || 60000,
+    enableDoorSensor: prevW?.enableDoorSensor !== false,
+    enableCycleCompleteAlert: prevW?.enableCycleCompleteAlert !== false,
+    enableDrumLight: prevW?.enableDrumLight !== false,
+    ...(prevW || {}),
+    _bridge: prevW?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: "Whirlpool Laundry Bridge"
+    }
+  };
+  if (wIdx >= 0) cfg.platforms[wIdx] = whirlpoolBlock; else cfg.platforms.push(whirlpoolBlock);
+
   fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + "\n", { mode: 0o600 });
+
+  const sFile = process.env.STARTUP_OPTS_FILE;
+  if (sFile) {
+    let startup = { debugMode: false, keepOrphans: false, insecureMode: false, env: {} };
+    if (fs.existsSync(sFile)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(sFile, "utf8"));
+        if (parsed && typeof parsed === "object") {
+          startup = { ...startup, ...parsed, insecureMode: false, env: { ...(parsed.env || {}) } };
+        }
+      } catch {}
+    }
+    if (process.env.NPM_GLOBAL_MODULES) {
+      startup.env.UIX_CUSTOM_PLUGIN_PATH = process.env.NPM_GLOBAL_MODULES;
+      startup.env.NODE_PATH = process.env.NPM_GLOBAL_MODULES;
+    }
+    fs.writeFileSync(sFile, JSON.stringify(startup, null, 4) + "\n", { mode: 0o600 });
+  }
 })();
 '
-chmod 600 "$CONFIG_FILE" 2>/dev/null || true
+chmod 700 "$STORAGE_DIR" 2>/dev/null || true
+find "$STORAGE_DIR" -type d -exec chmod 700 {} + 2>/dev/null || true
+find "$STORAGE_DIR" -type f -exec chmod 600 {} + 2>/dev/null || true
 
 TARGET_USER="${SUDO_USER:-$USER}"
 PLIST="/Library/LaunchDaemons/com.homebridge.server.plist"
@@ -484,7 +570,8 @@ echo "-> Opening Homebridge UI in your browser..."
 open "http://localhost:8581"
 
 echo ""
-echo "Done! Homebridge is running on http://localhost:8581"
+echo "Done! Homebridge is running securely on http://localhost:8581 (localhost-only, sign-in required)"
 echo "  - TELUS Security: Child Bridge QR in Homebridge UI -> Plugins -> TELUS Security -> Bridge Settings"
-echo "  - Sony Bravia TVs: Pair PIN & discover more TVs at http://localhost:8999 (then Apple Home -> + -> Add Accessory -> More Options)"
-echo "  - Dyson Wi-Fi Fan/Purifier: Generate 2FA device credentials once at http://localhost:48000"
+echo "  - Sony Bravia TVs: Pair PIN & discover more TVs at http://localhost:8999/pair"
+echo "  - Dyson Smart Home: Guided 2FA & auto-IP pairing at http://localhost:48000/pair"
+echo "  - Whirlpool Washer & Dryer: Guided account pairing at http://localhost:48001/pair"

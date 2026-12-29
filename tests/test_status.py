@@ -29,7 +29,7 @@ class StatusInspectorTests(unittest.TestCase):
                     "bind": ["Wi-Fi"],
                 },
                 "platforms": [
-                    {"platform": "config", "name": "Config", "port": 8581},
+                    {"platform": "config", "name": "Config", "port": 8581, "host": "127.0.0.1", "auth": "form"},
                     {
                         "platform": "Alarmdotcom",
                         "name": "TELUS Security",
@@ -44,6 +44,12 @@ class StatusInspectorTests(unittest.TestCase):
                         "name": "Sony Bravia TV",
                         "psk": secret_password,
                         "_bridge": {"username": "0E:11:22:33:44:66", "port": 54821},
+                    },
+                    {
+                        "platform": "WhirlpoolLaundryPlatform",
+                        "name": "Whirlpool Laundry",
+                        "pairingPort": 48001,
+                        "_bridge": {"username": "0E:11:22:33:44:77", "port": 54999},
                     },
                 ],
             }
@@ -70,7 +76,11 @@ class StatusInspectorTests(unittest.TestCase):
             self.assertEqual(report.advertiser, "ciao")
             self.assertEqual(report.bound_adapters, ["Wi-Fi"])
             self.assertTrue(report.ui_listening)
-            self.assertEqual(len(report.endpoints), 3)
+            self.assertEqual(report.ui_host, "127.0.0.1")
+            self.assertEqual(report.ui_auth, "form")
+            self.assertIn("localhost-only", rendered)
+            self.assertIn("Whirlpool Smart Laundry", rendered)
+            self.assertEqual(len(report.endpoints), 4)
             self.assertTrue(report.endpoints[1].is_child_bridge)
             self.assertEqual(report.endpoints[1].port, 56521)
             self.assertTrue(report.endpoints[1].listening)

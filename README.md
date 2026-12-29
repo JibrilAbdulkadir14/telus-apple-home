@@ -1,14 +1,21 @@
 # TELUS SmartHome Security in Apple Home (Homebridge)
 
-Bring your **TELUS SmartHome Security** system (Qolsys IQ Panel, sensors, smart locks, thermostat, and smart home devices) into **Apple Home** using [Homebridge](https://homebridge.io/)—**with zero VirtualBox / VM required** on **macOS (MacBook Pro)** or **Windows**, automatic background startup after every reboot, and a 1-click backup path to an always-on **NAS** later.
+Bring your **TELUS SmartHome Security** system (Qolsys IQ Panel, sensors, smart locks, thermostat, and smart home devices), **Sony Bravia TVs**, **Dyson Smart Home**, and **Whirlpool / Maytag Smart Washers & Dryers** into **Apple Home** using [Homebridge](https://homebridge.io/)—**with zero VirtualBox / VM required** on **macOS (MacBook Pro)** or **Windows**, strict **localhost-only sign-in & owner-only file read/write security**, automatic background startup after every reboot, and a 1-click backup path to an always-on **NAS** later.
 
-> **Generic setup:** Each installation uses its owner's own Homebridge configuration and supported TELUS / Alarm.com account. No credentials or pairing data are included in the repository.
+> **Generic setup:** Each installation uses its owner's own Homebridge configuration and supported accounts. No credentials, IP addresses, serials, or pairing data are included in the repository.
 
 ---
 
-## Security before installation
+## Security & Local Sign-In Architecture
 
-Clone or download a reviewed revision, inspect the scripts, and run only the local copies from the repository directory. Do not pipe live internet downloads into Bash or PowerShell. Use a unique Homebridge admin password, enable UI authentication and available MFA, never forward Homebridge/plugin ports to the internet, and configure your own provider login only through your local Homebridge UI. Keep backups encrypted at rest and transfer them through a trusted encrypted channel or removable drive. No installer needs your provider password, session token or MFA cookie. Existing configured plugins will authenticate as usual using their local settings.
+Clone or download a reviewed revision, inspect the scripts, and run only the local copies from the repository directory. Do not pipe live internet downloads into Bash or PowerShell.
+
+- **Local Computer Sign-In Required (`127.0.0.1` Only):** Homebridge UI (`http://localhost:8581`, with mandatory `auth: "form"` login and `insecureMode: false`) and every guided pairing portal (`http://localhost:8999/pair`, `http://localhost:48000/pair`, `http://localhost:48001/pair`) bind strictly to `127.0.0.1` with loopback `Host` and `Origin` validation. No other phone, laptop, or guest on Wi-Fi can open your Homebridge dashboard or pairing websites—you must be signed in on that computer.
+- **HomeKit-Only LAN Firewall:** On Windows, inbound firewall rules allow **only** encrypted Apple Home HAP Child Bridge traffic (`TCP 51000-59999`) and mDNS discovery (`UDP 5353`) on your private local network, blocking `8581`, `8998–8999`, `48000`, and `48001` from the LAN.
+- **Owner-Only Read/Write Rules:** Setup scripts enforce strict file system ACLs (`icacls /inheritance:r` granting access exclusively to the signed-in owner, `SYSTEM`, and `Administrators` on Windows; `umask 077` with `chmod 700` directories and `chmod 600` files on macOS) across `~/.homebridge` and local checkout files, and Whirlpool credentials are encrypted at rest with AES-256-GCM inside `plugin-persist`.
+- **Private Backups:** Keep backups encrypted at rest and transfer them through a trusted encrypted channel or removable drive. No installer collects or transmits your provider password, session token, or MFA cookie.
+
+---
 
 ## Full Setup — Set Up Everything (MacBook Primary + Windows Secondary)
 
@@ -22,7 +29,7 @@ bash ./start-mac.command
 
 What [start-mac.command](start-mac.command) does automatically:
 1. Downloads, SHA-256-verifies, and installs **Node.js 24 LTS** if Node 20+ is not already installed.
-2. Installs **Homebridge**, **Homebridge UI**, **[`homebridge-node-alarm-dot-com`](https://www.npmjs.com/package/homebridge-node-alarm-dot-com)** (TELUS / Alarm.com), **[`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys)** (local Qolsys Control4), **[`homebridge-bravia-enhanced`](https://www.npmjs.com/package/homebridge-bravia-enhanced)** (Sony Bravia TVs), and **[`homebridge-dyson-pure-cool`](https://www.npmjs.com/package/homebridge-dyson-pure-cool)** (Dyson Smart Home).
+2. Installs **Homebridge**, **Homebridge UI**, **[`homebridge-node-alarm-dot-com`](https://www.npmjs.com/package/homebridge-node-alarm-dot-com)** (TELUS / Alarm.com), **[`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys)** (local Qolsys Control4), **[`homebridge-bravia-enhanced`](https://www.npmjs.com/package/homebridge-bravia-enhanced)** (Sony Bravia TVs), **[`homebridge-dyson-pure-cool`](https://www.npmjs.com/package/homebridge-dyson-pure-cool)** (Dyson Smart Home with upgraded guided pairing UI), and bundled **`homebridge-whirlpool-laundry`** (Whirlpool, Maytag & KitchenAid Smart Washers & Dryers), locking UI/pairing servers to `127.0.0.1` and `~/.homebridge` to `chmod 700`/`600`.
 3. Leaves your TELUS / Alarm.com login to your local Homebridge UI; existing configurations are preserved.
 4. Registers the macOS **`launchd` background service** (`hb-service`) so Homebridge **starts automatically every time your MacBook turns on**, then opens **`http://localhost:8581`** in your browser.
 5. Follow [Pair TELUS / Qolsys and Apple Home](pair-qolsys.md) to scan the **Child Bridge QR code** into Apple Home on your iPhone.
@@ -41,19 +48,19 @@ powershell -File .\start-windows.ps1
 
 What [start-windows.ps1](start-windows.ps1) does automatically:
 1. Installs **Node.js LTS** automatically (`winget` first, with a direct **SHA-256-verified Node.js 24 LTS `.msi`** fallback if `winget` is unavailable) when Node 20+ is not already installed.
-2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, **`homebridge-qolsys`**, **`homebridge-bravia-enhanced`**, and **`homebridge-dyson-pure-cool`** using Windows OS root certificates (`--use-system-ca`) when supported.
-3. Optionally restores a trusted, locally transferred Homebridge backup, detects your physical home Wi-Fi/Ethernet adapter (skipping VPN, WSL, Hyper-V, and VirtualBox `192.168.56.1` adapters), and sets **`Ciao` mDNS** in `%USERPROFILE%\.homebridge\config.json`.
-4. Registers automatic startup via your Windows **Startup folder** (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) or user logon **Scheduled Task** (`Homebridge-AutoStart`), configures local-subnet Windows Firewall rules if not already present, and opens **`http://localhost:8581`** in your browser.
+2. Installs **Homebridge**, **Homebridge UI**, **`homebridge-node-alarm-dot-com`**, **`homebridge-qolsys`**, **`homebridge-bravia-enhanced`**, **`homebridge-dyson-pure-cool`** (with upgraded guided pairing UI), and bundled **`homebridge-whirlpool-laundry`** using Windows OS root certificates (`--use-system-ca`) when supported.
+3. Optionally restores a trusted, locally transferred Homebridge backup, detects your physical home Wi-Fi/Ethernet adapter (skipping VPN, WSL, Hyper-V, and VirtualBox `192.168.56.1` adapters), sets **`Ciao` mDNS**, locks Homebridge UI & pairing portals to **`127.0.0.1`**, and enforces owner-only NTFS read/write ACLs on `%USERPROFILE%\.homebridge`.
+4. Registers automatic startup via your Windows **Startup folder** (`%APPDATA%\...\Startup\Homebridge-AutoStart.vbs`) or user logon **Scheduled Task** (`Homebridge-AutoStart`), configures HomeKit-only local-subnet Windows Firewall rules (`TCP 51000-59999` & `UDP 5353`), and opens **`http://localhost:8581`** in your browser.
 
 > **Important:** Windows includes the automatic **MacBook-First Standby Valve**—whenever your MacBook Pro wakes up on Wi-Fi, Windows pauses Homebridge within ~10 seconds so both computers never sign into Alarm.com at the same time.
 
 ---
 
-## Sony Bravia TVs & Dyson Only — Quick Scripts (Option A & Option B)
+## Sony Bravia TVs, Dyson & Whirlpool Laundry — Quick Scripts (Option A & Option B)
 
-When **TELUS Security** is already set up, rerunning the scripts below **never modifies or touches** your TELUS / Alarm.com login, 2FA cookie, or configured security accessories—it **only** discovers/updates your isolated **Sony Bravia TV Bridge** (`http://localhost:8999`) and **Dyson Smart Home Bridge** (`http://localhost:48000`).
+When **TELUS Security** is already set up, rerunning the scripts below **never modifies or touches** your TELUS / Alarm.com login, 2FA cookie, or configured security accessories—it **only** discovers/updates your isolated **Sony Bravia TV Bridge** (`http://localhost:8999/pair`), **Dyson Smart Home Bridge** (`http://localhost:48000/pair`), and **Whirlpool Laundry Bridge** (`http://localhost:48001/pair`).
 
-- **Option A — Discover / update Sony Bravia TVs & Dyson directly on each machine (MacBook can stay closed when updating Windows locally):**
+- **Option A — Discover / update directly on each machine (MacBook can stay closed when updating Windows locally):**
   - **MacBook Pro:**
     ```sh
     bash ./start-mac.command
@@ -64,8 +71,8 @@ When **TELUS Security** is already set up, rerunning the scripts below **never m
     ```
     *(Or from local clone: `powershell -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1"`)*
 
-- **Option B — Add / pair Sony Bravia TVs & Dyson on MacBook Pro first, then restore a trusted local backup on Windows:**
-  - **1. MacBook Pro (Primary — discovers powered-on Sony TVs & configures Sony/Dyson Child Bridges):**
+- **Option B — Add / pair on MacBook Pro first, then restore a trusted local backup on Windows:**
+  - **1. MacBook Pro (Primary — discovers powered-on Sony TVs & configures Sony/Dyson/Whirlpool Child Bridges):**
     ```sh
     bash ./start-mac.command
     ```
@@ -109,41 +116,44 @@ After running on your Primary machine, open **Apple Home → `+` → Add Accesso
 | **Doors, Windows & Locks** | Front Door Lock, Front Door, Garage Door, Patio Door, Washroom Window | `homebridge-node-alarm-dot-com` |
 | **Climate & Safety** | Home Thermostat, Living Room & Basement Motion, Upstairs Smoke, Basement CO | `homebridge-node-alarm-dot-com` |
 | **Camera / Doorbell Alerts** | Front Doorbell (`ADC-VDB105`), Backyard & Garage (`ADC-V723` / `ADC-V722W`), Panel Camera | Motion / doorbell event triggers via `homebridge-node-alarm-dot-com`; see [cameras.md](cameras.md) for live video options |
-| **Sony Bravia TVs (Multi-TV)** | Power, Volume, HDMI Inputs, Apps (`Netflix`, `YouTube`, `Prime Video`, `Disney+`, `Apple TV`), iOS Control Center Remote | Auto-discovered on Wi-Fi via `homebridge-bravia-enhanced` in its own isolated **Sony Bravia TV Bridge** (`http://localhost:8999`) |
-| **Dyson Smart Home** | Air Purifiers, Fans, Heaters & Humidifiers (`Pure Cool`, `Hot+Cool`, `Humidify+Cool`, `Big+Quiet`), Air Quality & Humidity | `homebridge-dyson-pure-cool` (`v2.12+`) in its own isolated **Dyson Smart Home Bridge** (2FA wizard at `http://localhost:48000`) |
+| **Sony Bravia TVs (Multi-TV)** | Power, Volume, HDMI Inputs, Apps (`Netflix`, `YouTube`, `Prime Video`, `Disney+`, `Apple TV`), iOS Control Center Remote | Auto-discovered on Wi-Fi via `homebridge-bravia-enhanced` in its own isolated **Sony Bravia TV Bridge** (localhost-only pairing at `http://localhost:8999/pair`) |
+| **Dyson Smart Home** | Air Purifiers, Fans, Heaters & Humidifiers (`Pure Cool`, `Hot+Cool`, `Humidify+Cool`, `Big+Quiet`), Air Quality & Humidity | `homebridge-dyson-pure-cool` in its own isolated **Dyson Smart Home Bridge** (1-click OTP + auto-IP pairing at `http://localhost:48000/pair`) |
+| **Whirlpool / Maytag Laundry** | Smart Washers & Dryers (Active/Idle tile with live cycle countdown timer, Door Open/Closed sensor, Cycle Complete iPhone/Watch alert, Dryer Drum Light) | Bundled `homebridge-whirlpool-laundry` (supports both 6th Sense Cloud & AWS IoT models) in its own isolated **Whirlpool Laundry Bridge** (`http://localhost:48001/pair`) |
 | **Other Smart Brands** | LG webOS, Samsung Tizen, Roku, Govee, Kasa/Tapo, Vacuums, etc. | Install verified plugins in `http://localhost:8581` -> **Plugins** (enable **Child Bridge** per brand so TELUS Security stays 100% isolated) |
 
 ---
 
-## Adding Sony Bravia TVs & Dyson Smart Home (Step-by-Step)
+## Guided Pairing Portals — Sony Bravia, Dyson & Whirlpool Washer/Dryer
 
-Both Sony Bravia (`Sony Bravia TV Bridge`) and Dyson (`Dyson Smart Home Bridge`) run in **their own isolated Child Bridges**, so your existing **TELUS / Alarm.com** login, 2FA cookie, and configured security accessories are **never** modified or affected.
+Sony Bravia (`Sony Bravia TV Bridge`), Dyson (`Dyson Smart Home Bridge`), and Whirlpool (`Whirlpool Laundry Bridge`) each run in **their own isolated Child Bridges**, and all three use the **same guided localhost pairing experience** (`127.0.0.1` only), so your existing **TELUS / Alarm.com** login, 2FA cookie, and configured security accessories are **never** modified or affected.
 
-### Step 1 — Run on Your MacBook Pro (Primary)
+### Step 1 — Run Setup on Your Computer
 
-1. **Turn on all your Sony TVs** first, and on each TV enable **Settings -> Network -> Remote Start -> On** (so Apple Home can wake the TV when it is off).
-2. Open **Terminal** on your MacBook (`Cmd + Space` -> type `Terminal` -> press Enter) and run:
+1. **Turn on your Sony TVs** first, and on each TV enable **Settings -> Network -> Remote Start -> On** (so Apple Home can wake the TV when it is off).
+2. Run the setup command for your OS:
+   - **macOS (Primary):** `bash ./start-mac.command`
+   - **Windows (Secondary / Standalone):** `powershell -File .\start-windows.ps1`
 
-   ```sh
-   bash ./start-mac.command
-   ```
+### Step 2 — Pair Your Sony TVs (`http://localhost:8999/pair`)
 
-3. Enter your **Mac login password** if prompted. The script automatically discovers all powered-on Sony Bravia TVs on your Wi-Fi and assigns each TV its own port (`8999`, `8998`, ...).
+1. Look at your Sony TV screen for the **4-digit PIN**, then open **`http://localhost:8999/pair?tv=<Your%20TV%20Name>`** on that computer to enter the PIN (`http://localhost:8998/pair` for TV #2).
+2. On your iPhone **Home** app, tap **`+` -> Add Accessory -> More Options...**, tap each Sony TV, and enter the **8-digit Homebridge setup PIN** shown in `http://localhost:8581` (after signing in locally).
 
-### Step 2 — Pair Your Sony TVs in Apple Home
-
-1. Look at your Sony TV screen for the **4-digit PIN**, then open **`http://localhost:8999`** in your browser to enter that PIN (`http://localhost:8998` for TV #2).
-   - *(Tip: If another Sony TV was off earlier, turn it on anytime and open **`http://localhost:8999`** -> **Discover TVs** tab to add it in one click, or rerun the command above.)*
-2. On your iPhone **Home** app, tap **`+` -> Add Accessory -> More Options...**, tap each Sony TV, and enter the **8-digit Homebridge setup PIN** shown at the top of `http://localhost:8581`.
-
-### Step 3 — Pair Your Dyson Wi-Fi Purifier / Fan / Heater
+### Step 3 — Pair Your Dyson Automatically (`http://localhost:48000/pair`)
 
 1. Make sure your Dyson is plugged in and connected to home Wi-Fi (visible in the **MyDyson** app).
-2. Open **`http://localhost:48000`** on your computer and sign in once with your **MyDyson** email, password, and 2FA email code to display your Dyson's **Serial Number** and **Credentials** string.
-3. Open **`http://localhost:8581` -> Plugins -> Dyson -> Settings**, paste your Dyson's **IP Address**, **Serial**, and **Credentials**, save, and restart the Dyson Child Bridge.
-4. Click the **wrench icon (`Bridge Settings`)** on **Dyson** in `http://localhost:8581` -> **Plugins** and scan the **Dyson Smart Home Bridge** QR code in **Apple Home -> `+` -> Add Accessory**.
+2. Open **`http://localhost:48000/pair`** on your computer, enter your **MyDyson** email to receive a 6-digit code, type the 6 digits + password, and click **Pair Dyson Automatically**—the portal automatically discovers your Dyson's Wi-Fi IP over local MQTT, saves the configuration to Homebridge, and loads the accessory with zero copy-pasting.
+3. In **`http://localhost:8581` -> Plugins -> Dyson -> Bridge Settings (wrench icon)**, scan the **Dyson Smart Home Bridge** QR code in **Apple Home -> `+` -> Add Accessory**.
 
-### Step 4 — Sync Sony Bravia & Dyson Pairings to Windows Secondary
+### Step 4 — Pair Your Whirlpool / Maytag Washer & Dryer (`http://localhost:48001/pair`)
+
+1. Make sure your Washer and Dryer are connected to Wi-Fi in the **Whirlpool** or **Maytag** mobile app.
+2. Open **`http://localhost:48001/pair`** on your computer, choose your brand (`Whirlpool`, `Maytag`, or `KitchenAid`) and region (`North America` or `Europe`), enter your account email and password, and click **Pair Washer & Dryer**.
+   - Credentials are encrypted locally with AES-256-GCM inside `~/.homebridge/plugin-persist/homebridge-whirlpool-laundry/` and never written to `config.json`.
+   - Both **6th Sense Cloud** and newer **AWS IoT** washers and dryers are discovered automatically and appear live on the page with cycle state, countdown minutes, and door status.
+3. In **`http://localhost:8581` -> Plugins -> Whirlpool Laundry -> Bridge Settings (wrench icon)**, scan the **Whirlpool Laundry Bridge** QR code in **Apple Home -> `+` -> Add Accessory**.
+
+### Step 5 — Sync Pairings Between Mac Primary & Windows Secondary
 
 Once paired on your primary Mac, export your own Homebridge backup from its local UI. Transfer it securely to Windows and run the following. Do not upload it to GitHub or a shared location:
 
@@ -184,7 +194,7 @@ Once [start-mac.command](start-mac.command) has been run once, Homebridge is reg
 Once [start-windows.ps1](start-windows.ps1) has been run once, Homebridge starts automatically via the Windows `Homebridge` Service (on boot) or `%APPDATA%\...\Startup\Homebridge-AutoStart.vbs` (on Windows sign-in) with zero scripts to rerun.
 
 ### Dashboard & Optional Manual Commands
-- **Open settings anytime:** Visit **`http://localhost:8581`** in Safari, Chrome, or Edge.
+- **Open settings anytime (on the local computer only):** Visit **`http://localhost:8581`** in Safari, Chrome, or Edge and sign in with your local Homebridge account.
 - **Manual service controls (only if ever needed):**
   - macOS Terminal: `sudo hb-service restart` | `sudo hb-service stop` | `sudo hb-service start` | `hb-service logs`
   - Windows (Admin Command Prompt): `hb-service restart` | `hb-service stop` | `hb-service start` | `hb-service logs`
@@ -204,7 +214,7 @@ While running on a MacBook Pro or Windows PC, accessories show *"No Response"* o
    ```
    *(Or `docker compose --profile cameras up -d` to also start **Scrypted** alongside Homebridge; see [cameras.md](cameras.md).)*
 
-4. Open `http://<NAS-IPv4>:8581`, click **Restore from Backup**, and upload your `.tar.gz` archive—bringing all TELUS devices, TVs, and plugins over in one step.
+4. Use an SSH local tunnel (`ssh -L 8581:127.0.0.1:8581 <nas-user>@<NAS-IPv4>`) or local NAS browser to open `http://localhost:8581`, click **Restore from Backup**, and upload your `.tar.gz` archive—bringing all TELUS devices, TVs, Dyson, and Whirlpool appliances over in one step.
 
 ---
 
@@ -212,7 +222,7 @@ While running on a MacBook Pro or Windows PC, accessories show *"No Response"* o
 
 - **Homebridge paired in Apple Home, but the 15 accessories aren't showing:** You scanned the empty main bridge QR code instead of the **Child Bridge** QR code! In `http://localhost:8581`, go to **Plugins** -> click the **wrench icon (`Bridge Settings`)** on **`Homebridge Node Alarm Dot Com`** -> scan **that Child Bridge QR code** in **Apple Home > + > Add Accessory**.
 - **Alarm.com login rejected (`No afg cookie` / invalid credentials) on TELUS:** Primary TELUS emails often use **My TELUS SSO**. Log into `https://www.alarm.com`, go to **Users > Manage Logins > + Add a Login**, create a dedicated secondary login (`Full Control`, using a second email without a `+` sign or a Gmail dot alias), set its standalone Alarm.com password, and use **that exact `Login Name`** in Homebridge. See [pair-qolsys.md](pair-qolsys.md) for 2FA cookie steps.
-- **"Accessory Not Found" on Windows:** Ensure Windows Firewall allows `C:\Program Files\nodejs\node.exe` inbound from `localsubnet` on both `Domain` and `Private` profiles (handled automatically when you click **Yes** on the UAC prompt in `start-windows.ps1`), and disconnect any active corporate VPN.
+- **"Accessory Not Found" on Windows:** Ensure Windows Firewall allows `Homebridge HomeKit (Local Wi-Fi)` (`TCP 51000-59999`) and `Homebridge mDNS (UDP 5353)` inbound from `localsubnet` on `Domain` and `Private` profiles (handled automatically when you click **Yes** on the UAC prompt in `start-windows.ps1`), and disconnect any active corporate VPN.
 
 ---
 
@@ -220,10 +230,12 @@ While running on a MacBook Pro or Windows PC, accessories show *"No Response"* o
 
 - [start-mac.command](start-mac.command) — 1-command automatic setup & auto-start launcher for macOS (MacBook Pro / Mac)
 - [start-windows.ps1](start-windows.ps1) & [start-windows.cmd](start-windows.cmd) — 1-command automatic setup & auto-start launcher for Windows
+- [plugins/homebridge-whirlpool-laundry](plugins/homebridge-whirlpool-laundry/index.js) — Bundled Whirlpool, Maytag & KitchenAid Smart Washer & Dryer Child Bridge plugin with AES-256-GCM credential vault and localhost pairing UI (`http://localhost:48001/pair`)
+- [plugins/dyson-pair-ui](plugins/dyson-pair-ui/credentials-generator-website.js) — Guided localhost-only Dyson OTP + automatic MQTT IP pairing portal (`http://localhost:48000/pair`)
 - [sony-buttons-mac.command](sony-buttons-mac.command) & [sony-buttons-windows.ps1](sony-buttons-windows.ps1) — Optional 1-command installers to expose individual Sony Bravia Navigation, Volume buttons, Mute, and Playback buttons directly in Apple Home (macOS & Windows)
 - [pair-qolsys.md](pair-qolsys.md) — Step-by-step TELUS (`Alarm.com`) & local Qolsys pairing + Child Bridge QR guide
 - [cameras.md](cameras.md) — Hardware & live-video guide for `ADC-V723`, `ADC-V722W`, and `ADC-VDB105` (`ADCVDB105`)
-- [docker-compose.yml](docker-compose.yml) — Always-on NAS Docker Compose stack (Homebridge + optional Scrypted `cameras` profile)
+- [docker-compose.yml](docker-compose.yml) — Always-on NAS Docker Compose stack (Homebridge + bundled Whirlpool plugin + optional Scrypted `cameras` profile)
 - [setup-homebridge.mjs](setup-homebridge.mjs), [setup-lib.mjs](setup-lib.mjs), & [setup.test.mjs](setup.test.mjs) — Node CLI helper & unit tests (`npm test` / `npm run check`)
 - [status.py](status.py) & [tests/test_status.py](tests/test_status.py) — Read-only Python health & MacBook/Windows Standby Valve status inspector (`python status.py` / `python -m unittest discover -s tests -v`)
 

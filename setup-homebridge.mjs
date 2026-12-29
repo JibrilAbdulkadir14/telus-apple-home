@@ -55,23 +55,32 @@ function isServiceInstalled(platform) {
 }
 
 function ensureWindowsFirewallRule() {
+  const lanCidrs = '192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,fe80::/10,localsubnet';
   try {
-    execFileSync('netsh.exe', ['advfirewall', 'firewall', 'show', 'rule', `name=${FIREWALL_RULE_NAME}`], {
+    execFileSync('netsh.exe', ['advfirewall', 'firewall', 'delete', 'rule', `name=${FIREWALL_RULE_NAME}`], {
       stdio: 'ignore',
       windowsHide: true
     });
-    console.log('Windows Firewall rule for Homebridge (Private network) is already present.');
+  } catch {}
+  try {
+    execFileSync('netsh.exe', ['advfirewall', 'firewall', 'show', 'rule', 'name=Homebridge HomeKit (Local Wi-Fi)'], {
+      stdio: 'ignore',
+      windowsHide: true
+    });
+    console.log('Windows Firewall HomeKit-only rules are already present.');
   } catch {
-    console.log('Adding local-subnet Windows Firewall rule for Homebridge (node.exe)...');
+    console.log('Adding local-subnet Windows Firewall rules for HomeKit HAP (51000-59999) and mDNS (5353) only...');
     execFileSync('netsh.exe', [
       'advfirewall', 'firewall', 'add', 'rule',
-      `name=${FIREWALL_RULE_NAME}`,
-      'dir=in',
-      'action=allow',
-      `program=${process.execPath}`,
-      'remoteip=localsubnet',
-      'profile=any',
-      'enable=yes'
+      'name=Homebridge mDNS (UDP 5353)',
+      'dir=in', 'action=allow', 'protocol=UDP', 'localport=5353',
+      `remoteip=${lanCidrs}`, 'profile=domain,private', 'enable=yes'
+    ], { stdio: 'inherit', windowsHide: true });
+    execFileSync('netsh.exe', [
+      'advfirewall', 'firewall', 'add', 'rule',
+      'name=Homebridge HomeKit (Local Wi-Fi)',
+      'dir=in', 'action=allow', 'protocol=TCP', 'localport=51000-59999',
+      `remoteip=${lanCidrs}`, 'profile=domain,private', 'enable=yes'
     ], { stdio: 'inherit', windowsHide: true });
   }
 }

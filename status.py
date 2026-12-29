@@ -25,6 +25,7 @@ KNOWN_PLATFORMS: dict[str, str] = {
     "BraviaPlatform": "Sony Bravia TV",
     "BraviaOSPlatform": "Sony Bravia TV",
     "DysonPureCoolPlatform": "Dyson Smart Home",
+    "WhirlpoolLaundryPlatform": "Whirlpool Smart Laundry",
     "config": "Homebridge UI",
 }
 
@@ -60,6 +61,8 @@ class HealthReport:
     advertiser: str | None
     bound_adapters: list[str]
     ui_port: int
+    ui_host: str
+    ui_auth: str
     ui_listening: bool | None
     endpoints: list[BridgeEndpoint]
     valve: ValveSummary
@@ -172,6 +175,8 @@ def build_health_report(
 ) -> HealthReport:
     config = _safe_load_json(storage_dir / "config.json")
     ui_port = 8581
+    ui_host = "0.0.0.0"
+    ui_auth = "form"
     endpoints: list[BridgeEndpoint] = []
     bridge_name: str | None = None
     advertiser: str | None = None
@@ -213,6 +218,12 @@ def build_health_report(
                     raw_ui_port = entry.get("port")
                     if isinstance(raw_ui_port, int):
                         ui_port = raw_ui_port
+                    raw_ui_host = entry.get("host")
+                    if isinstance(raw_ui_host, str) and raw_ui_host.strip():
+                        ui_host = raw_ui_host.strip()
+                    raw_ui_auth = entry.get("auth")
+                    if isinstance(raw_ui_auth, str) and raw_ui_auth.strip():
+                        ui_auth = raw_ui_auth.strip()
                     continue
                 label = str(entry.get("name") or KNOWN_PLATFORMS.get(plat_id, plat_id))
                 child_bridge = entry.get("_bridge")
@@ -251,6 +262,8 @@ def build_health_report(
         advertiser=advertiser,
         bound_adapters=bound_adapters,
         ui_port=ui_port,
+        ui_host=ui_host,
+        ui_auth=ui_auth,
         ui_listening=ui_listening,
         endpoints=endpoints,
         valve=valve,
@@ -275,7 +288,8 @@ def format_report(report: HealthReport) -> str:
         if report.ui_listening is None
         else ("LISTENING" if report.ui_listening else "not listening")
     )
-    lines.append(f"Homebridge UI     : http://localhost:{report.ui_port} ({ui_state})")
+    lock_note = "localhost-only" if report.ui_host in ("127.0.0.1", "localhost", "::1") else f"bound to {report.ui_host}"
+    lines.append(f"Homebridge UI     : http://localhost:{report.ui_port} ({ui_state}, {lock_note}, auth={report.ui_auth})")
 
     if report.endpoints:
         lines.append("")

@@ -9,6 +9,7 @@ services:
       HOMEBRIDGE_CONFIG_UI_PORT: "8581"
     volumes:
       - ./homebridge-data:/homebridge
+      - ./plugins/homebridge-whirlpool-laundry:/homebridge/node_modules/homebridge-whirlpool-laundry:ro
     logging:
       driver: json-file
       options:

@@ -207,6 +207,72 @@ if ($needDyson) {
   if ($LASTEXITCODE -ne 0) { throw "Failed to install homebridge-dyson-pure-cool." }
 }
 
+$repoRoot = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($repoRoot)) {
+  $repoRoot = (Get-Location).Path
+}
+
+# Install bundled Whirlpool Smart Laundry plugin (Washers & Dryers) into global Homebridge modules.
+$whirlpoolSrc = Join-Path $repoRoot 'plugins\homebridge-whirlpool-laundry'
+$whirlpoolDest = Join-Path $globalModules 'homebridge-whirlpool-laundry'
+if (Test-Path -LiteralPath $whirlpoolSrc) {
+  Write-Host "-> Installing Whirlpool Smart Laundry Homebridge plugin (isolated Child Bridge)..."
+  if (Test-Path -LiteralPath $whirlpoolDest) {
+    Remove-Item -LiteralPath $whirlpoolDest -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Copy-Item -LiteralPath $whirlpoolSrc -Destination $whirlpoolDest -Recurse -Force
+}
+
+# Upgrade Dyson pairing UI (http://localhost:48000/pair) to match Sony Bravia's guided pairing UI & lock to 127.0.0.1.
+$dysonPairUiSrc = Join-Path $repoRoot 'plugins\dyson-pair-ui\credentials-generator-website.js'
+$dysonPairUiDest = Join-Path $globalModules 'homebridge-dyson-pure-cool\src\credentials-generator-website.js'
+if ((Test-Path -LiteralPath $dysonPairUiSrc) -and (Test-Path -LiteralPath (Split-Path -Parent $dysonPairUiDest))) {
+  Write-Host "-> Upgrading Dyson pairing UI (http://localhost:48000/pair) to match Sony TV pairing & locking to localhost..."
+  Copy-Item -LiteralPath $dysonPairUiSrc -Destination $dysonPairUiDest -Force
+}
+
+# Lock Sony Bravia pairing & channel web UI (ports 8999/8998) strictly to 127.0.0.1 on this computer.
+$braviaIndexJs = Join-Path $globalModules 'homebridge-bravia-enhanced\index.js'
+if (Test-Path -LiteralPath $braviaIndexJs) {
+  $env:HB_BRAVIA_SEC_INDEX = $braviaIndexJs
+  $patchBraviaLocalhostScript = @'
+const fs = require('node:fs');
+const fp = process.env.HB_BRAVIA_SEC_INDEX;
+const MARKER = '// TELUS-BRAVIA-LOCALHOST-PATCH-V1';
+let src = fs.readFileSync(fp, 'utf8').replace(/\r\n/g, '\n');
+if (!src.includes(MARKER) && src.includes('this.webServer = http.createServer')) {
+  src = src.replace(
+    '    this.webServer = http.createServer((req, res) => {',
+    `    this.webServer = http.createServer((req, res) => {
+      const _ra = String(req.socket?.remoteAddress || '');
+      const _loopback = _ra === '127.0.0.1' || _ra === '::1' || _ra === '::ffff:127.0.0.1';
+      const _host = String(req.headers?.host || '').trim().toLowerCase();
+      const _port = self.channelSelectorPort;
+      const _validHost = _host === 'localhost:' + _port || _host === '127.0.0.1:' + _port || _host === '[::1]:' + _port || _host === 'localhost' || _host === '127.0.0.1';
+      const _origin = String(req.headers?.origin || '').trim().toLowerCase();
+      const _validOrigin = !_origin || _origin === 'http://localhost:' + _port || _origin === 'http://127.0.0.1:' + _port || _origin === 'http://[::1]:' + _port;
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      if (!_loopback || !_validHost || (req.method !== 'GET' && req.method !== 'HEAD' && !_validOrigin)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden: localhost access only.');
+        return;
+      }`
+  );
+  src = src.replace(
+    "this.webServer.listen(this.channelSelectorPort, '0.0.0.0', () => {",
+    "this.webServer.listen(this.channelSelectorPort, '127.0.0.1', () => {"
+  );
+  fs.writeFileSync(fp, MARKER + '\n' + src, 'utf8');
+}
+'@
+  try {
+    Invoke-NodeCjs $patchBraviaLocalhostScript | Out-Null
+  } finally {
+    Remove-Item Env:\HB_BRAVIA_SEC_INDEX -ErrorAction SilentlyContinue
+  }
+}
+
 $adcPkgDir = Join-Path $globalModules 'homebridge-node-alarm-dot-com'
 if (Test-Path -LiteralPath (Join-Path $adcPkgDir 'dist')) {
   Write-Host "-> Applying TELUS camera motion/vehicle alert & Celsius thermostat patch..."
@@ -632,7 +698,12 @@ function checkHbPort(ip, port, matchStr, timeoutMs) {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', c => { if (body.length < 8192) body += c; });
-      res.on('end', () => finish(res.statusCode === 200 && body.includes(matchStr)));
+      res.on('end', () => {
+        if (port === 51826 && res.statusCode === 470 && String(res.headers['content-type'] || '').includes('application/hap+json') && body.includes('-70401')) {
+          return finish(true);
+        }
+        finish(res.statusCode === 200 && body.includes(matchStr));
+      });
     });
     req.on('timeout', () => { req.destroy(); finish(false); });
     req.on('error', () => finish(false));
@@ -880,7 +951,7 @@ $env:HB_GLOBAL_MODULES = $globalModules
 $env:HB_USE_SYSTEM_CA = if ($useSystemCa) { '1' } else { '0' }
 
 try {
-  Write-Host "-> Scanning home Wi-Fi for Sony Bravia TVs & configuring isolated Sony/Dyson Child Bridges (zero touch to TELUS/Alarm.com)..."
+  Write-Host "-> Scanning home Wi-Fi for Sony Bravia TVs & configuring isolated Sony/Dyson/Whirlpool Child Bridges (zero touch to TELUS/Alarm.com)..."
   $updateCfgScript = @'
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -1029,7 +1100,13 @@ function lookupMac(ip) {
   cfg.accessories = Array.isArray(cfg.accessories) ? cfg.accessories : [];
   cfg.platforms = Array.isArray(cfg.platforms) ? cfg.platforms : [];
   if (!cfg.platforms.some(p => p && p.platform === 'config')) {
-    cfg.platforms.push({ name: 'Config', port: 8581, platform: 'config' });
+    cfg.platforms.push({ name: 'Config', port: 8581, platform: 'config', host: '127.0.0.1', auth: 'form' });
+  }
+  for (const p of cfg.platforms) {
+    if (p && p.platform === 'config') {
+      p.host = '127.0.0.1';
+      p.auth = 'form';
+    }
   }
 
   // Retain existing provider configuration and pairing. No credentials are read from the installer environment.
@@ -1116,14 +1193,36 @@ function lookupMac(ip) {
   if (!Array.isArray(dysonBlock.devices)) dysonBlock.devices = [];
   if (dIdx >= 0) cfg.platforms[dIdx] = dysonBlock; else cfg.platforms.push(dysonBlock);
 
+  // Merge Whirlpool Smart Laundry (Washer & Dryer) in isolated Child Bridge (never touches Alarmdotcom).
+  let wIdx = cfg.platforms.findIndex(p => p && p.platform === 'WhirlpoolLaundryPlatform');
+  const prevW = wIdx >= 0 ? cfg.platforms[wIdx] : null;
+  const whirlpoolBlock = {
+    name: prevW?.name || 'Whirlpool Laundry',
+    platform: 'WhirlpoolLaundryPlatform',
+    brand: prevW?.brand || 'whirlpool',
+    region: prevW?.region || 'US',
+    pairingPort: prevW?.pairingPort || 48001,
+    pollInterval: prevW?.pollInterval || 60000,
+    enableDoorSensor: prevW?.enableDoorSensor !== false,
+    enableCycleCompleteAlert: prevW?.enableCycleCompleteAlert !== false,
+    enableDrumLight: prevW?.enableDrumLight !== false,
+    ...(prevW || {}),
+    _bridge: prevW?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: 'Whirlpool Laundry Bridge'
+    }
+  };
+  if (wIdx >= 0) cfg.platforms[wIdx] = whirlpoolBlock; else cfg.platforms.push(whirlpoolBlock);
+
   fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + '\n', 'utf8');
 
-  let startup = { debugMode: false, keepOrphans: false, insecureMode: true, env: {} };
+  let startup = { debugMode: false, keepOrphans: false, insecureMode: false, env: {} };
   if (fs.existsSync(startupFile)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(startupFile, 'utf8'));
       if (parsed && typeof parsed === 'object') {
-        startup = { ...startup, ...parsed, env: { ...(parsed.env || {}) } };
+        startup = { ...startup, ...parsed, insecureMode: false, env: { ...(parsed.env || {}) } };
       }
     } catch {}
   }
@@ -1269,8 +1368,9 @@ function ensureWindowsAdapterBind(physical) {
     }
     if (Array.isArray(cfg.platforms)) {
       const uiPlat = cfg.platforms.find(p => p && p.platform === 'config');
-      if (uiPlat && uiPlat.host !== '0.0.0.0') {
-        uiPlat.host = '0.0.0.0';
+      if (uiPlat && (uiPlat.host !== '127.0.0.1' || uiPlat.auth !== 'form')) {
+        uiPlat.host = '127.0.0.1';
+        uiPlat.auth = 'form';
         changed = true;
       }
     }
@@ -1296,6 +1396,9 @@ function checkRemotePort(ip, port, matchStr, timeoutMs) {
         if (body.length < 8192) body += chunk;
       });
       res.on('end', () => {
+        if (port === 51826 && res.statusCode === 470 && String(res.headers['content-type'] || '').includes('application/hap+json') && body.includes('-70401')) {
+          return done(true);
+        }
         done(res.statusCode === 200 && body.includes(matchStr));
       });
     });
@@ -1510,7 +1613,7 @@ function startStandbyServer() {
         res.end(JSON.stringify({ mode: 'STANDBY', ...primaryInfo }));
         return;
       }
-      const macUrl = primaryInfo.ip ? `http://${primaryInfo.ip}:8581` : '';
+      const macUrl = '';
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(`<!doctype html>
 <html lang="en">
@@ -1543,7 +1646,7 @@ function startStandbyServer() {
 </html>`);
     });
     srv.on('error', () => resolve());
-    srv.listen(8581, '0.0.0.0', () => {
+    srv.listen(8581, '127.0.0.1', () => {
       standbyServer = srv;
       resolve();
     });
@@ -1595,7 +1698,7 @@ async function startWindowsHomebridge(physical, reason) {
   if (process.env.NODE_USE_SYSTEM_CA === '1') {
     args.push('--use-system-ca');
   }
-  args.push(hbServiceJs, 'run', '-I', '-U', storageDir);
+  args.push(hbServiceJs, 'run', '-U', storageDir);
   if (globalModules) {
     args.push('-P', globalModules);
   }
@@ -1895,22 +1998,29 @@ if (-not (Test-Path -LiteralPath $nssmExe)) {
   }
 }
 
-# 1. Ensure Windows Firewall allows iPhone HomeKit & mDNS over local home Wi-Fi (uses built-in cmd.exe + netsh.exe with zero temp script files, so corporate UAC works under any admin account and only asks ONCE ever).
-$hasHomeKitFw = [bool](Get-NetFirewallRule -DisplayName 'Homebridge HomeKit (Local Wi-Fi)' -ErrorAction SilentlyContinue)
-if ($hasHomeKitFw) {
-  Write-Host "-> Windows Firewall HomeKit & mDNS rules for iPhone are already active!" -ForegroundColor Green
+# 1. Ensure Windows Firewall allows ONLY encrypted Apple Home HAP bridges & mDNS over local home Wi-Fi (never exposing UI port 8581 or pairing ports 8998/8999/48000/48001 to other devices).
+$lanCidrs = '192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,fe80::/10,localsubnet'
+$existingHkPorts = ''
+try {
+  $hkRule = Get-NetFirewallRule -DisplayName 'Homebridge HomeKit (Local Wi-Fi)' -ErrorAction SilentlyContinue
+  if ($hkRule) {
+    $portFilter = $hkRule | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue
+    $existingHkPorts = ($portFilter.LocalPort -join ',')
+  }
+} catch {}
+$hasSecureHomeKitFw = ($existingHkPorts -eq '51000-59999')
+if ($hasSecureHomeKitFw) {
+  Write-Host "-> Windows Firewall HomeKit-only & mDNS rules are already hardened (UI/pairing ports blocked from LAN)!" -ForegroundColor Green
 } else {
   Write-Host ""
-  Write-Host "-> Opening one-time Windows Firewall UAC prompt so your iPhone can connect to all 15 devices on Windows..." -ForegroundColor Yellow
-  $lanCidrs = '192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,fe80::/10,localsubnet'
+  Write-Host "-> Locking Windows Firewall rules so ONLY Apple Home HAP (51000-59999) & mDNS (5353) are reachable on Wi-Fi (blocking 8581/8999/48000/48001)..." -ForegroundColor Yellow
   $fwCmd = @(
     'netsh advfirewall firewall delete rule name="Homebridge" >nul 2>&1',
     'netsh advfirewall firewall delete rule name="Homebridge (Node.js)" >nul 2>&1',
     'netsh advfirewall firewall delete rule name="Homebridge mDNS (UDP 5353)" >nul 2>&1',
     'netsh advfirewall firewall delete rule name="Homebridge HomeKit (Local Wi-Fi)" >nul 2>&1',
-    "netsh advfirewall firewall add rule name=`"Homebridge (Node.js)`" dir=in action=allow program=`"$nodeExe`" remoteip=$lanCidrs profile=domain,private enable=yes",
     "netsh advfirewall firewall add rule name=`"Homebridge mDNS (UDP 5353)`" dir=in action=allow protocol=UDP localport=5353 remoteip=$lanCidrs profile=domain,private enable=yes",
-    "netsh advfirewall firewall add rule name=`"Homebridge HomeKit (Local Wi-Fi)`" dir=in action=allow protocol=TCP localport=51000-59999,8581,8995-8999,48000 remoteip=$lanCidrs profile=domain,private enable=yes"
+    "netsh advfirewall firewall add rule name=`"Homebridge HomeKit (Local Wi-Fi)`" dir=in action=allow protocol=TCP localport=51000-59999 remoteip=$lanCidrs profile=domain,private enable=yes"
   ) -join ' & '
   try {
     if (Test-IsAdmin) {
@@ -1919,14 +2029,27 @@ if ($hasHomeKitFw) {
       $fwProc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/d', '/c', $fwCmd) -Verb RunAs -Wait -PassThru -WindowStyle Hidden
       if ($fwProc.ExitCode -ne 0) { throw "netsh exited with code $($fwProc.ExitCode)" }
     }
-    if (Get-NetFirewallRule -DisplayName 'Homebridge HomeKit (Local Wi-Fi)' -ErrorAction SilentlyContinue) {
-      Write-Host "-> Added local Wi-Fi Windows Firewall rules for iPhone HomeKit & mDNS!" -ForegroundColor Green
-    } else {
-      Write-Host "-> Warning: Firewall rule could not be verified. Check Windows Defender Firewall if iPhone shows No Response." -ForegroundColor Yellow
-    }
+    Write-Host "-> Locked Windows Firewall: UI & pairing ports are strictly local to this computer!" -ForegroundColor Green
   } catch {
-    Write-Host "-> Warning: Windows Firewall UAC was declined or blocked ($($_.Exception.Message))—iPhone will show 'No Response' until allowed." -ForegroundColor Red
+    Write-Host "-> Warning: Windows Firewall update was declined or skipped ($($_.Exception.Message))." -ForegroundColor Yellow
   }
+}
+
+# 1b. Enforce strict owner-only NTFS read/write ACLs on ~/.homebridge and repository checkout so no other local account can read or modify Homebridge data.
+function Lock-DirectoryOwnerOnly {
+  param([Parameter(Mandatory = $true)][string]$TargetPath)
+  if (-not (Test-Path -LiteralPath $TargetPath)) { return }
+  $ownerIdentity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  & icacls.exe $TargetPath /inheritance:r `
+    /grant:r "*S-1-5-18:(OI)(CI)(F)" `
+    /grant:r "*S-1-5-32-544:(OI)(CI)(F)" `
+    /grant:r "$($ownerIdentity):(OI)(CI)(F)" `
+    /T /C /Q | Out-Null
+}
+Write-Host "-> Enforcing owner-only read/write NTFS permissions on $storageDir ..."
+Lock-DirectoryOwnerOnly -TargetPath $storageDir
+if ($repoRoot -and (Test-Path -LiteralPath $repoRoot)) {
+  Lock-DirectoryOwnerOnly -TargetPath $repoRoot
 }
 
 # 2. Register automatic Standby Valve startup & launch cleanly under the current user account (works seamlessly on corporate & personal PCs with zero path ACL issues).

@@ -50,7 +50,7 @@ const fs = require("node:fs");
 const fp = process.env.BRAVIA_INDEX;
 const MARKER = "// TELUS-SONY-BUTTONS-PATCH-V1";
 let src = fs.readFileSync(fp, "utf8").replace(/\r\n/g, "\n");
-if (!src.startsWith(MARKER)) {
+if (!src.includes(MARKER)) {
   src = src.replace(
     "const VIRTUAL_INPUTS = [\n  { name: \x27Teletext\x27, uri: \x27ircc:Teletext\x27 },",
     "const VIRTUAL_INPUTS = [\n  { name: \x27Nav Up\x27, uri: \x27ircc:Up\x27, alwaysButton: true },\n  { name: \x27Nav Down\x27, uri: \x27ircc:Down\x27, alwaysButton: true },\n  { name: \x27Nav Left\x27, uri: \x27ircc:Left\x27, alwaysButton: true },\n  { name: \x27Nav Right\x27, uri: \x27ircc:Right\x27, alwaysButton: true },\n  { name: \x27Select OK\x27, uri: \x27ircc:Confirm\x27, alwaysButton: true },\n  { name: \x27Back\x27, uri: \x27ircc:Return\x27, alwaysButton: true },\n  { name: \x27Exit\x27, uri: \x27ircc:Exit\x27, alwaysButton: true },\n  { name: \x27Volume Up\x27, uri: \x27ircc:VolumeUp\x27, alwaysButton: true },\n  { name: \x27Volume Down\x27, uri: \x27ircc:VolumeDown\x27, alwaysButton: true },\n  { name: \x27Mute Toggle\x27, uri: \x27ircc:Mute\x27, alwaysButton: true },\n  { name: \x27Play\x27, uri: \x27ircc:Play\x27, alwaysButton: true },\n  { name: \x27Pause\x27, uri: \x27ircc:Pause\x27, alwaysButton: true },\n  { name: \x27Stop\x27, uri: \x27ircc:Stop\x27, alwaysButton: true },\n  { name: \x27Rewind\x27, uri: \x27ircc:Rewind\x27, alwaysButton: true },\n  { name: \x27Fast Forward\x27, uri: \x27ircc:Forward\x27, alwaysButton: true },\n  { name: \x27Previous Track\x27, uri: \x27ircc:Prev\x27, alwaysButton: true },\n  { name: \x27Next Track\x27, uri: \x27ircc:Next\x27, alwaysButton: true },\n  { name: \x27Teletext\x27, uri: \x27ircc:Teletext\x27 },"

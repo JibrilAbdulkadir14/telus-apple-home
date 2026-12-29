@@ -1,0 +1,68 @@
+{
+  "pluginAlias": "WhirlpoolLaundryPlatform",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Connects **Whirlpool**, **Maytag**, and **KitchenAid** smart Wi-Fi Washers & Dryers (both 6th Sense Cloud and AWS IoT models) into Apple Home. Open **`http://localhost:48001/pair`** on this computer to sign in and pair your appliances—credentials are encrypted locally and never stored in `config.json`.",
+  "footerDisplay": "Bound strictly to `127.0.0.1` (localhost) so pairing is only reachable while signed in on this computer.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Name",
+        "type": "string",
+        "default": "Whirlpool Laundry",
+        "required": true
+      },
+      "brand": {
+        "title": "Appliance Brand",
+        "type": "string",
+        "default": "whirlpool",
+        "oneOf": [
+          { "title": "Whirlpool", "enum": ["whirlpool"] },
+          { "title": "Maytag", "enum": ["maytag"] },
+          { "title": "KitchenAid", "enum": ["kitchenaid"] }
+        ]
+      },
+      "region": {
+        "title": "Account Region",
+        "type": "string",
+        "default": "US",
+        "oneOf": [
+          { "title": "North America (Canada & United States)", "enum": ["US"] },
+          { "title": "Europe (EU / UK)", "enum": ["EU"] }
+        ]
+      },
+      "pairingPort": {
+        "title": "Localhost Pairing Portal Port",
+        "type": "integer",
+        "default": 48001,
+        "minimum": 1024,
+        "maximum": 65535,
+        "description": "Port on 127.0.0.1 for the local pairing & diagnostics page (http://localhost:48001/pair)."
+      },
+      "pollInterval": {
+        "title": "Status Refresh Interval (ms)",
+        "type": "integer",
+        "default": 60000,
+        "minimum": 15000,
+        "description": "Interval in milliseconds to refresh washer and dryer cycle status."
+      },
+      "enableDoorSensor": {
+        "title": "Expose Door Open/Closed Sensor",
+        "type": "boolean",
+        "default": true
+      },
+      "enableCycleCompleteAlert": {
+        "title": "Expose Cycle Complete Notification Sensor",
+        "type": "boolean",
+        "default": true,
+        "description": "Pulses an Apple Home sensor when a wash or dry cycle finishes so your iPhone/Apple Watch receives a Cycle Complete notification."
+      },
+      "enableDrumLight": {
+        "title": "Expose Dryer Drum Light (when supported)",
+        "type": "boolean",
+        "default": true
+      }
+    }
+  }
+}

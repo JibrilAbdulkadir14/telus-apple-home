@@ -8,6 +8,7 @@ export const ALARMDOTCOM_PLUGIN = 'homebridge-node-alarm-dot-com';
 export const QOLSYS_PLUGIN = 'homebridge-qolsys';
 export const SONY_BRAVIA_PLUGIN = 'homebridge-bravia-enhanced';
 export const DYSON_PLUGIN = 'homebridge-dyson-pure-cool';
+export const WHIRLPOOL_PLUGIN = 'homebridge-whirlpool-laundry';
 export const FIREWALL_RULE_NAME = 'Homebridge (Node.js)';
 
 const VIRTUAL_NAME_PREFIX =
@@ -102,8 +103,17 @@ export function updateBridgeConfig(rawJson, adapterName) {
   const bridge = parsed.bridge && typeof parsed.bridge === 'object' && !Array.isArray(parsed.bridge)
     ? parsed.bridge
     : {};
+  const platforms = Array.isArray(parsed.platforms)
+    ? parsed.platforms.map(p => {
+        if (p && typeof p === 'object' && p.platform === 'config') {
+          return { ...p, host: '127.0.0.1', auth: 'form' };
+        }
+        return p;
+      })
+    : undefined;
   const updated = {
     ...parsed,
+    ...(platforms !== undefined ? { platforms } : {}),
     bridge: {
       ...bridge,
       advertiser: 'ciao',
@@ -143,8 +153,8 @@ export function mergeStartupOptions(existing, { globalModules, useSystemCa = fal
   return {
     debugMode: Boolean(base.debugMode),
     keepOrphans: Boolean(base.keepOrphans),
-    insecureMode: base.insecureMode !== false,
     ...base,
+    insecureMode: false,
     env
   };
 }
@@ -695,7 +705,11 @@ export function mergeSmartHomePlatforms(configObj, { discoveredSonyTvs = [], mak
   if (!configObj || typeof configObj !== 'object' || Array.isArray(configObj)) {
     throw new Error('Homebridge config must be a JSON object.');
   }
-  const platforms = Array.isArray(configObj.platforms) ? [...configObj.platforms] : [];
+  const platforms = Array.isArray(configObj.platforms)
+    ? configObj.platforms.map(p => (p && typeof p === 'object' && p.platform === 'config'
+        ? { ...p, host: '127.0.0.1', auth: 'form' }
+        : p))
+    : [];
 
   // 1. Sony Bravia TVs (BraviaPlatform) — isolated in its own Child Bridge so Alarm.com is never affected.
   let braviaIdx = platforms.findIndex(p => p && p.platform === 'BraviaPlatform');
@@ -791,6 +805,32 @@ export function mergeSmartHomePlatforms(configObj, { discoveredSonyTvs = [], mak
     platforms.push(dysonBlock);
   }
 
+  // 3. Whirlpool / Maytag Smart Washers & Dryers (WhirlpoolLaundryPlatform) — isolated in its own Child Bridge.
+  let whirlpoolIdx = platforms.findIndex(p => p && p.platform === 'WhirlpoolLaundryPlatform');
+  const existingWhirlpool = whirlpoolIdx >= 0 ? platforms[whirlpoolIdx] : null;
+  const whirlpoolBlock = {
+    name: existingWhirlpool?.name || 'Whirlpool Laundry',
+    platform: 'WhirlpoolLaundryPlatform',
+    brand: existingWhirlpool?.brand || 'whirlpool',
+    region: existingWhirlpool?.region || 'US',
+    pairingPort: existingWhirlpool?.pairingPort || 48001,
+    pollInterval: existingWhirlpool?.pollInterval || 60000,
+    enableDoorSensor: existingWhirlpool?.enableDoorSensor !== false,
+    enableCycleCompleteAlert: existingWhirlpool?.enableCycleCompleteAlert !== false,
+    enableDrumLight: existingWhirlpool?.enableDrumLight !== false,
+    ...(existingWhirlpool || {}),
+    _bridge: existingWhirlpool?._bridge || {
+      username: makeMac(),
+      port: makePort(),
+      name: 'Whirlpool Laundry Bridge'
+    }
+  };
+  if (whirlpoolIdx >= 0) {
+    platforms[whirlpoolIdx] = whirlpoolBlock;
+  } else {
+    platforms.push(whirlpoolBlock);
+  }
+
   return {
     ...configObj,
     platforms
@@ -798,6 +838,39 @@ export function mergeSmartHomePlatforms(configObj, { discoveredSonyTvs = [], mak
 }
 
 export const SONY_BUTTONS_PATCH_MARKER = '// TELUS-SONY-BUTTONS-PATCH-V1';
+export const BRAVIA_LOCALHOST_PATCH_MARKER = '// TELUS-BRAVIA-LOCALHOST-PATCH-V1';
+
+export function transformBraviaLocalhostSecurityJs(source) {
+  if (typeof source !== 'string' || !source.includes('this.webServer = http.createServer')) {
+    throw new Error('Unexpected homebridge-bravia-enhanced web server layout.');
+  }
+  if (source.includes(BRAVIA_LOCALHOST_PATCH_MARKER)) return source;
+
+  let next = source.replace(/\r\n/g, '\n');
+  next = next.replace(
+    '    this.webServer = http.createServer((req, res) => {',
+    `    this.webServer = http.createServer((req, res) => {
+      const _ra = String(req.socket?.remoteAddress || '');
+      const _loopback = _ra === '127.0.0.1' || _ra === '::1' || _ra === '::ffff:127.0.0.1';
+      const _host = String(req.headers?.host || '').trim().toLowerCase();
+      const _port = self.channelSelectorPort;
+      const _validHost = _host === 'localhost:' + _port || _host === '127.0.0.1:' + _port || _host === '[::1]:' + _port || _host === 'localhost' || _host === '127.0.0.1';
+      const _origin = String(req.headers?.origin || '').trim().toLowerCase();
+      const _validOrigin = !_origin || _origin === 'http://localhost:' + _port || _origin === 'http://127.0.0.1:' + _port || _origin === 'http://[::1]:' + _port;
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      if (!_loopback || !_validHost || (req.method !== 'GET' && req.method !== 'HEAD' && !_validOrigin)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden: localhost access only.');
+        return;
+      }`
+  );
+  next = next.replace(
+    "this.webServer.listen(this.channelSelectorPort, '0.0.0.0', () => {",
+    "this.webServer.listen(this.channelSelectorPort, '127.0.0.1', () => {"
+  );
+  return `${BRAVIA_LOCALHOST_PATCH_MARKER}\n${next}`;
+}
 
 export function configureSonyBraviaButtons(configObj, { enable = true } = {}) {
   if (!configObj || typeof configObj !== 'object' || Array.isArray(configObj)) {
@@ -841,7 +914,7 @@ export function transformBraviaIndexJs(source) {
   if (typeof source !== 'string' || !source.includes('const VIRTUAL_INPUTS = [')) {
     throw new Error('Unexpected homebridge-bravia-enhanced index.js layout.');
   }
-  if (source.startsWith(SONY_BUTTONS_PATCH_MARKER)) return source;
+  if (source.includes(SONY_BUTTONS_PATCH_MARKER)) return source;
 
   let next = source.replace(/\r\n/g, '\n');
 
