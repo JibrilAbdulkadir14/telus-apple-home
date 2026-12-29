@@ -2039,12 +2039,21 @@ if ($hasSecureHomeKitFw) {
 function Lock-DirectoryOwnerOnly {
   param([Parameter(Mandatory = $true)][string]$TargetPath)
   if (-not (Test-Path -LiteralPath $TargetPath)) { return }
-  $ownerIdentity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-  & icacls.exe $TargetPath /inheritance:r `
-    /grant:r "*S-1-5-18:(OI)(CI)(F)" `
-    /grant:r "*S-1-5-32-544:(OI)(CI)(F)" `
-    /grant:r "$($ownerIdentity):(OI)(CI)(F)" `
-    /T /C /Q | Out-Null
+  $ownerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+  $acl = New-Object System.Security.AccessControl.DirectorySecurity
+  $acl.SetAccessRuleProtection($true, $false)
+  $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+  $prop = [Security.AccessControl.PropagationFlags]::None
+  $full = [Security.AccessControl.FileSystemRights]::FullControl
+  $allow = [Security.AccessControl.AccessControlType]::Allow
+  foreach ($sidStr in @('S-1-5-18', 'S-1-5-32-544', $ownerSid.Value)) {
+    $sid = New-Object Security.Principal.SecurityIdentifier($sidStr)
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $full, $inherit, $prop, $allow)))
+  }
+  Set-Acl -LiteralPath $TargetPath -AclObject $acl
+  Get-ChildItem -LiteralPath $TargetPath -Force -ErrorAction SilentlyContinue | ForEach-Object {
+    & icacls.exe $_.FullName /reset /T /C /Q | Out-Null
+  }
 }
 Write-Host "-> Enforcing owner-only read/write NTFS permissions on $storageDir ..."
 Lock-DirectoryOwnerOnly -TargetPath $storageDir
