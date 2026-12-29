@@ -8,17 +8,19 @@ services:
       TZ: ${TZ:-America/Edmonton}
       HOMEBRIDGE_CONFIG_UI_PORT: "8581"
       HOMEBRIDGE_INSECURE: "1"
+      NODE_USE_SYSTEM_CA: "1"
     volumes:
       - ./homebridge-data:/homebridge
-      - ./plugins/homebridge-whirlpool-laundry:/homebridge/node_modules/homebridge-whirlpool-laundry:ro
-      - ./plugins/homebridge-peloton-bike:/homebridge/node_modules/homebridge-peloton-bike:ro
+      - ./:/opt/telus-apple-home:ro
+      - ./nas-startup.sh:/homebridge/startup.sh:ro
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
 
-  # Optional: start Homebridge + Scrypted together with `docker compose --profile cameras up -d`
+  # Optional: start Homebridge + Scrypted together (`docker compose --profile cameras up -d`)
+  # if you later want Apple iCloud HomeKit Secure Video 10-day timeline clips or local NVR recording.
   scrypted:
     profiles: ["cameras"]
     image: ghcr.io/koush/scrypted:latest

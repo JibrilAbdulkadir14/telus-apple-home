@@ -69,6 +69,24 @@ class StatusInspectorTests(unittest.TestCase):
                 json.dumps({"lastPeerIp": "192.168.1.69"}),
                 encoding="utf-8",
             )
+            wp_dir = storage / "plugin-persist" / "homebridge-whirlpool-laundry"
+            wp_dir.mkdir(parents=True, exist_ok=True)
+            (wp_dir / "session.enc.json").write_text('{"ciphertext":"SECRET_CIPHER"}', encoding="utf-8")
+            pelo_dir = storage / "plugin-persist" / "homebridge-peloton-bike"
+            pelo_dir.mkdir(parents=True, exist_ok=True)
+            (pelo_dir / "session.enc.json").write_text('{"ciphertext":"SECRET_PELO"}', encoding="utf-8")
+            acc_dir = storage / "accessories"
+            acc_dir.mkdir(parents=True, exist_ok=True)
+            (acc_dir / "cachedAccessories.0E1122334455").write_text(
+                json.dumps(
+                    [
+                        {"context": {"name": "Garage Camera", "model": "ADC-V723", "isDoorbell": False, "cameraType": "default"}},
+                        {"context": {"name": "Backyard Camera", "model": "ADC-V722W", "isDoorbell": False, "cameraType": "default"}},
+                        {"context": {"name": "Front Doorbell", "model": "ADC-VDB105", "isDoorbell": True, "cameraType": "default"}},
+                    ]
+                ),
+                encoding="utf-8",
+            )
 
             open_ports = {8581, 51825, 51826, 56521, 48002}
             report = status.build_health_report(
@@ -99,6 +117,14 @@ class StatusInspectorTests(unittest.TestCase):
             self.assertIn("localhost-only", rendered)
             self.assertIn("Whirlpool Smart Laundry", rendered)
             self.assertIn("Peloton Smart Bike", rendered)
+            self.assertNotIn("SECRET_CIPHER", rendered)
+            self.assertNotIn("SECRET_PELO", rendered)
+            self.assertTrue(report.appliances is not None and report.appliances.whirlpool_paired)
+            self.assertTrue(report.appliances is not None and report.appliances.peloton_paired)
+            self.assertEqual(len(report.appliances.cameras if report.appliances else []), 3)
+            self.assertIn("ADC-V723", rendered)
+            self.assertIn("ADC-V722W", rendered)
+            self.assertIn("ADC-VDB105", rendered)
             self.assertEqual(len(report.endpoints), 5)
             self.assertTrue(report.endpoints[1].is_child_bridge)
             self.assertEqual(report.endpoints[1].port, 56521)

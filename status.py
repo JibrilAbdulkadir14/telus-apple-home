@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Homebridge & MacBook-First Standby Valve health inspector.
+"""Read-only Homebridge, Camera, Smart Appliance & Standby Valve health inspector.
 
 Inspects a local ~/.homebridge directory (without reading or printing any
 passwords, PINs, cookies, or pairing secrets) and optionally checks whether
@@ -9,7 +9,7 @@ the local Homebridge UI and HomeKit Child Bridge ports are listening.
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 import os
 from pathlib import Path
@@ -45,6 +45,24 @@ class BridgeEndpoint:
 
 
 @dataclass(frozen=True)
+class CameraSummary:
+    name: str
+    model: str
+    is_doorbell: bool
+    offline: bool
+    stream_tier: str
+
+
+@dataclass(frozen=True)
+class ApplianceStatus:
+    dyson_count: int
+    sony_tv_count: int
+    whirlpool_paired: bool
+    peloton_paired: bool
+    cameras: list[CameraSummary] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class ValveSummary:
     configured: bool
     mode: str
@@ -77,6 +95,7 @@ class HealthReport:
     endpoints: list[BridgeEndpoint]
     valve: ValveSummary
     lan_sync: LanSyncSummary | None = None
+    appliances: ApplianceStatus | None = None
 
 
 def default_storage_dir(
@@ -111,15 +130,88 @@ def check_tcp_port(host: str, port: int, timeout: float = 0.35) -> bool:
         return False
 
 
-def _safe_load_json(path: Path) -> dict[str, Any] | None:
+def _safe_load_json(path: Path) -> Any:
     if not path.is_file():
         return None
     try:
         raw = path.read_text(encoding="utf-8-sig")
-        parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else None
+        return json.loads(raw)
     except (OSError, ValueError):
         return None
+
+
+def classify_camera_stream_tier(model: str, is_doorbell: bool) -> str:
+    upper = model.upper()
+    if is_doorbell or "VDB105" in upper or "SKYBELL" in upper:
+        return "Doorbell Chime + Snapshot Popup (WebRTC locked by SkyBell firmware)"
+    if "V722" in upper:
+        return "Cloud Janus WebRTC + WebSocket Proxy & Snapshot Fallback"
+    return "Native Janus WebRTC Live Video (RAM-only, 0 disk writes)"
+
+
+def inspect_appliances(storage_dir: Path, config: dict[str, Any] | None) -> ApplianceStatus:
+    dyson_count = 0
+    sony_tv_count = 0
+    if isinstance(config, dict):
+        platforms = config.get("platforms")
+        if isinstance(platforms, list):
+            for entry in platforms:
+                if not isinstance(entry, dict):
+                    continue
+                plat = str(entry.get("platform") or "").strip()
+                if plat == "DysonPureCoolPlatform" and isinstance(entry.get("devices"), list):
+                    dyson_count += len(entry["devices"])
+                elif plat in ("BraviaPlatform", "BraviaOSPlatform") and isinstance(entry.get("tvs"), list):
+                    sony_tv_count += len(entry["tvs"])
+
+    whirlpool_vault = storage_dir / "plugin-persist" / "homebridge-whirlpool-laundry" / "session.enc.json"
+    peloton_vault = storage_dir / "plugin-persist" / "homebridge-peloton-bike" / "session.enc.json"
+
+    cameras: list[CameraSummary] = []
+    seen_cam_keys: set[tuple[str, str]] = set()
+    acc_dir = storage_dir / "accessories"
+    if acc_dir.is_dir():
+        try:
+            cache_files = sorted(acc_dir.glob("cachedAccessories*"))
+        except OSError:
+            cache_files = []
+        for cf in cache_files:
+            loaded = _safe_load_json(cf)
+            if not isinstance(loaded, list):
+                continue
+            for item in loaded:
+                if not isinstance(item, dict):
+                    continue
+                ctx = item.get("context")
+                if not isinstance(ctx, dict):
+                    continue
+                if "cameraType" not in ctx and "isDoorbell" not in ctx:
+                    continue
+                name = str(ctx.get("name") or item.get("displayName") or "TELUS Camera").strip()
+                model = str(ctx.get("model") or "Camera").strip()
+                key = (name, model)
+                if key in seen_cam_keys:
+                    continue
+                seen_cam_keys.add(key)
+                is_doorbell = bool(ctx.get("isDoorbell"))
+                offline = bool(ctx.get("isNotCommunicating"))
+                cameras.append(
+                    CameraSummary(
+                        name=name,
+                        model=model,
+                        is_doorbell=is_doorbell,
+                        offline=offline,
+                        stream_tier=classify_camera_stream_tier(model, is_doorbell),
+                    )
+                )
+
+    return ApplianceStatus(
+        dyson_count=dyson_count,
+        sony_tv_count=sony_tv_count,
+        whirlpool_paired=whirlpool_vault.is_file(),
+        peloton_paired=peloton_vault.is_file(),
+        cameras=cameras,
+    )
 
 
 def parse_valve_mode(valve_log_tail: str) -> tuple[str, str | None, str | None]:
@@ -147,7 +239,8 @@ def inspect_valve(storage_dir: Path) -> ValveSummary:
     valve_log_path = storage_dir / "valve.log"
     valve_script_path = storage_dir / "windows-standby-valve.cjs"
 
-    meta = _safe_load_json(valve_json_path) or {}
+    raw_meta = _safe_load_json(valve_json_path)
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
     configured = (
         valve_json_path.is_file()
         or valve_log_path.is_file()
@@ -184,8 +277,10 @@ def inspect_lan_sync(
     probe_ports: bool = True,
     port_checker: Callable[[str, int], bool] = check_tcp_port,
 ) -> LanSyncSummary:
-    key_meta = _safe_load_json(storage_dir / "lan-sync-key.json") or {}
-    state_meta = _safe_load_json(storage_dir / "lan-sync-state.json") or {}
+    raw_key = _safe_load_json(storage_dir / "lan-sync-key.json")
+    raw_state = _safe_load_json(storage_dir / "lan-sync-state.json")
+    key_meta = raw_key if isinstance(raw_key, dict) else {}
+    state_meta = raw_state if isinstance(raw_state, dict) else {}
     script_present = (storage_dir / "lan-sync.cjs").is_file()
     fp = key_meta.get("fingerprint")
     last_peer = state_meta.get("lastPeerIp")
@@ -205,7 +300,8 @@ def build_health_report(
     probe_ports: bool = True,
     port_checker: Callable[[str, int], bool] = check_tcp_port,
 ) -> HealthReport:
-    config = _safe_load_json(storage_dir / "config.json")
+    raw_cfg = _safe_load_json(storage_dir / "config.json")
+    config = raw_cfg if isinstance(raw_cfg, dict) else None
     ui_port = 8581
     ui_host = "0.0.0.0"
     ui_auth = "form"
@@ -287,6 +383,7 @@ def build_health_report(
     ui_listening = port_checker("127.0.0.1", ui_port) if probe_ports else None
     valve = inspect_valve(storage_dir)
     lan_sync = inspect_lan_sync(storage_dir, probe_ports=probe_ports, port_checker=port_checker)
+    appliances = inspect_appliances(storage_dir, config)
 
     return HealthReport(
         storage_dir=str(storage_dir),
@@ -301,6 +398,7 @@ def build_health_report(
         endpoints=endpoints,
         valve=valve,
         lan_sync=lan_sync,
+        appliances=appliances,
     )
 
 
@@ -337,6 +435,18 @@ def format_report(report: HealthReport) -> str:
                 else f" [{'LIVE' if ep.listening else 'offline/standby'}]"
             )
             lines.append(f"  - {ep.label} ({ep.platform}, {kind}{port_text}){state}")
+
+    if report.appliances:
+        app = report.appliances
+        lines.append("")
+        lines.append("Smart Appliances & Cameras:")
+        lines.append(f"  - Sony Bravia TVs   : {app.sony_tv_count} configured")
+        lines.append(f"  - Dyson Purifiers   : {app.dyson_count} configured")
+        lines.append(f"  - Whirlpool Laundry : {'paired (AES-256-GCM vault)' if app.whirlpool_paired else 'ready at http://localhost:48001/pair'}")
+        lines.append(f"  - Peloton Smart Bike: {'paired (AES-256-GCM vault)' if app.peloton_paired else 'ready at http://localhost:48003/pair'}")
+        for cam in app.cameras:
+            health = " [OFFLINE in TELUS]" if cam.offline else ""
+            lines.append(f"  - Camera: {cam.name} ({cam.model}) -> {cam.stream_tier}{health}")
 
     if report.valve.configured:
         lines.append("")
