@@ -181,6 +181,24 @@ if (-not (Test-Path -LiteralPath (Join-Path $globalModules 'homebridge-node-alar
   if ($LASTEXITCODE -ne 0) { throw "Failed to install homebridge-node-alarm-dot-com." }
 }
 
+$ffExePath = Join-Path $globalModules 'ffmpeg-for-homebridge\ffmpeg.exe'
+$weriftDir = Join-Path $globalModules 'werift'
+if (-not (Test-Path -LiteralPath $weriftDir) -or -not (Test-Path -LiteralPath $ffExePath)) {
+  Write-Host "-> Installing native TELUS Camera WebRTC & FFmpeg live streaming libraries (zero Docker/NAS)..."
+  & $nodeExe $npmCli install -g '--allow-scripts=ffmpeg-for-homebridge' ffmpeg-for-homebridge werift
+  if ($LASTEXITCODE -ne 0) { throw "Failed to install ffmpeg-for-homebridge and werift." }
+  $ffInstallJs = Join-Path $globalModules 'ffmpeg-for-homebridge\install.js'
+  $ffPkgJson = Join-Path $globalModules 'ffmpeg-for-homebridge\package.json'
+  if ((Test-Path -LiteralPath $ffInstallJs) -and -not (Test-Path -LiteralPath $ffExePath)) {
+    $env:npm_package_version = [string]((Get-Content -LiteralPath $ffPkgJson -Raw | ConvertFrom-Json).version)
+    try {
+      if ($useSystemCa) { & $nodeExe --use-system-ca $ffInstallJs } else { & $nodeExe $ffInstallJs }
+    } finally {
+      Remove-Item Env:\npm_package_version -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 if (-not (Test-Path -LiteralPath (Join-Path $globalModules 'homebridge-qolsys'))) {
   Write-Host "-> Installing Qolsys local Homebridge plugin..."
   & $nodeExe $npmCli install -g --ignore-scripts homebridge-qolsys
@@ -308,7 +326,11 @@ if (changed) fs.writeFileSync(fp, src, 'utf8');
 
 $adcPkgDir = Join-Path $globalModules 'homebridge-node-alarm-dot-com'
 if (Test-Path -LiteralPath (Join-Path $adcPkgDir 'dist')) {
-  Write-Host "-> Applying TELUS camera motion/vehicle alert & Celsius thermostat patch..."
+  Write-Host "-> Applying TELUS live camera WebRTC/snapshot streaming & Celsius thermostat patch..."
+  $camStreamerSrc = Join-Path $repoRoot 'plugins\telus-camera-stream\adc-camera-streamer.cjs'
+  if (Test-Path -LiteralPath $camStreamerSrc) {
+    Copy-Item -LiteralPath $camStreamerSrc -Destination (Join-Path $adcPkgDir 'dist\handlers\adc-camera-streamer.cjs') -Force
+  }
   $env:HB_ADC_PKG_DIR = $adcPkgDir
   $patchAdcScript = @'
 const fs = require('node:fs');
@@ -322,10 +344,26 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.CameraHandler = void 0;
 const node_alarm_dot_com_1 = require("node-alarm-dot-com");
 const BaseHandler_1 = require("./BaseHandler");
+let AdcCameraStreamingDelegate = null;
+try { ({ AdcCameraStreamingDelegate } = require("./adc-camera-streamer.cjs")); } catch {}
 const MOTION_HOLD_MS = 15000;
 class CameraHandler extends BaseHandler_1.BaseHandler {
     motionTimers = new Map();
+    streamDelegates = new Map();
     constructor(ctx) { super(ctx); }
+    _attachCameraStreamController(accessory) {
+        if (!AdcCameraStreamingDelegate || this.streamDelegates.has(accessory.UUID)) return;
+        const hap = this.ctx.api?.hap;
+        if (!hap?.CameraController || typeof accessory.configureController !== 'function') return;
+        try {
+            const delegate = new AdcCameraStreamingDelegate({ accessory, ctx: this.ctx, adcApi: node_alarm_dot_com_1 });
+            accessory.configureController(delegate.createController());
+            this.streamDelegates.set(accessory.UUID, delegate);
+            this.ctx.api?.updatePlatformAccessories?.([accessory]);
+        } catch (err) {
+            this.ctx.log?.warn?.(\`Could not attach live camera controller for "\${accessory.context.name}": \${err?.message || err}\`);
+        }
+    }
     add(camera) {
         const { api, log, ignoredDevices } = this.ctx;
         const hap = api.hap;
@@ -364,6 +402,7 @@ class CameraHandler extends BaseHandler_1.BaseHandler {
         let ms = accessory.getService(hap.Service.MotionSensor);
         if (!ms) ms = accessory.addService(hap.Service.MotionSensor);
         ms.getCharacteristic(hap.Characteristic.MotionDetected).removeAllListeners('get').on('get', cb => cb(null, Boolean(accessory.context.motionDetected)));
+        this._attachCameraStreamController(accessory);
     }
     reconcileDoorbell(accessory, camera) {
         const hap = this.ctx.api.hap;
@@ -380,6 +419,7 @@ class CameraHandler extends BaseHandler_1.BaseHandler {
     }
     stat(accessory, camera) {
         this.reconcileDoorbell(accessory, camera);
+        this._attachCameraStreamController(accessory);
         const hap = this.ctx.api.hap;
         if (accessory.context.motionDetected && Date.now() >= (accessory.context.motionActiveUntil || 0)) {
             accessory.context.motionDetected = false;

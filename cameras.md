@@ -2,7 +2,15 @@
 
 Neither [`homebridge-qolsys`](https://www.npmjs.com/package/homebridge-qolsys) nor Home Assistant receives live video from the Qolsys IQ panel, and TELUS cameras run **locked Alarm.com firmware** that disables standard unauthenticated local `RTSP` / `ONVIF` streams.
 
-This guide documents the exact status and options for the three TELUS camera models in this home setup: **`ADC-V723`**, **`ADC-V722W`**, and **`ADC-VDB105` (`ADCVDB105`)**.
+This guide documents how native live camera streaming, snapshots, and Picture-in-Picture Doorbell popups work for **`ADC-V723`**, **`ADC-V722W`**, and **`ADC-VDB105` (`ADCVDB105`)**—**with zero Docker and zero NAS required**.
+
+## Native Built-In Homebridge Streaming (Zero Docker / Zero NAS)
+
+Running [start-mac.command](start-mac.command) or [start-windows.ps1](start-windows.ps1) automatically installs **`werift`** (pure-JavaScript WebRTC) + **`ffmpeg-for-homebridge`** (static FFmpeg) and upgrades `CameraHandler` ([plugins/telus-camera-stream/adc-camera-streamer.cjs](plugins/telus-camera-stream/adc-camera-streamer.cjs)) inside your existing **TELUS Security Bridge**—sharing the **exact same single Alarm.com login session** (zero duplicate logins):
+
+1. **Live Camera Tiles & Snapshots in Apple Home:** Fetches signed Alarm.com snapshots (`getCameraSnapshotUrl`, cached for 12s) with an automatic in-memory FFmpeg slate fallback if a sleeping camera restricts snapshots.
+2. **On-Demand Janus WebRTC Live Video (`ADC-V723` & `ADC-V722W`):** Negotiates Alarm.com's `liveVideoHighestResSources` Janus WebRTC session (`janus.plugin.streaming`) in Node.js via `werift`, pipes decrypted H.264 RTP over `127.0.0.1` loopback into FFmpeg (with zero temporary `.sdp` files on disk), and streams HomeKit SRTP live video directly into the **Apple Home** app on iPhone, iPad, Mac, and Apple TV.
+3. **Doorbell Picture-in-Picture Popups (`ADC-VDB105`):** Because Alarm.com blocks cloud WebRTC on OEM SkyBell `VDB105` doorbells, `adc-camera-streamer.cjs` automatically falls back to a smooth live-refreshing snapshot H.264 stream so pressing the **Front Doorbell** still triggers instant **Apple TV / iPhone / Mac Picture-in-Picture Doorbell popups** with zero extra QR codes to scan.
 
 ## Hardware compatibility summary
 

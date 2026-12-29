@@ -1003,6 +1003,92 @@ test('Peloton Smart Bike plugin authenticates Auth0 PKCE, refreshes tokens, pars
   }
 });
 
+test('TELUS native Janus WebRTC & snapshot CameraStreamingDelegate builds loopback SDP, caches snapshots, and prepares SRTP sessions', async () => {
+  const {
+    AdcCameraStreamingDelegate,
+    buildLocalRtpSdpFromOffer,
+    parseIceServersConfig,
+    parseLiveVideoSourceAttributes
+  } = require('./plugins/telus-camera-stream/adc-camera-streamer.cjs');
+
+  const parsedSource = parseLiveVideoSourceAttributes({
+    data: {
+      attributes: {
+        janusGatewayUrl: 'wss://adcwebrtcproxy.example.com/janus',
+        janusToken: 'tok,alarm.com,janus.plugin.streaming:sig',
+        iceServers: JSON.stringify([{ urls: 'turn:turn.example.com:3478', username: 'u', credential: 'p' }]),
+        janusStreamId: '42'
+      }
+    }
+  });
+  assert.equal(parsedSource.isJanus, true);
+  assert.equal(parsedSource.streamId, 42);
+  assert.equal(parsedSource.iceServers[0].username, 'u');
+  assert.deepEqual(parseIceServersConfig('not-json'), [{ urls: 'stun:stun.l.google.com:19302' }]);
+
+  const sampleOffer = [
+    'v=0',
+    'm=audio 9 UDP/TLS/RTP/SAVPF 111',
+    'a=rtpmap:111 opus/48000/2',
+    'm=video 9 UDP/TLS/RTP/SAVPF 102',
+    'a=rtpmap:102 H264/90000',
+    'a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;sprop-parameter-sets=Z0LAH9kA,aMljiA=='
+  ].join('\r\n');
+  const localSdp = buildLocalRtpSdpFromOffer(sampleOffer, 50123);
+  assert.equal(localSdp.payloadType, 102);
+  assert.ok(localSdp.sdpText.includes('c=IN IP4 127.0.0.1'));
+  assert.ok(localSdp.sdpText.includes('m=video 50123 RTP/AVP 102'));
+  assert.ok(localSdp.sdpText.includes('sprop-parameter-sets=Z0LAH9kA,aMljiA=='));
+  assert.ok(!localSdp.sdpText.includes('opus'));
+
+  let createdControllerOpts = null;
+  const fakeHap = {
+    SRTPCryptoSuites: { AES_CM_128_HMAC_SHA1_80: 0 },
+    H264Profile: { BASELINE: 0, MAIN: 1, HIGH: 2 },
+    H264Level: { LEVEL3_1: 0, LEVEL3_2: 1, LEVEL4_0: 2 },
+    StreamRequestTypes: { START: 'start', RECONFIGURE: 'reconfigure', STOP: 'stop' },
+    CameraController: class FakeCameraController {
+      static generateSynchronisationSource() { return 12345678; }
+      constructor(opts) { createdControllerOpts = opts; }
+      forceStopStreamingSession() {}
+    }
+  };
+
+  const delegate = new AdcCameraStreamingDelegate({
+    accessory: { UUID: 'cam-uuid-1', context: { accID: '100-200', name: 'Garage Camera', model: 'ADC-V723' } },
+    ctx: {
+      api: { hap: fakeHap },
+      log: { info() {}, warn() {}, debug() {} },
+      loginSession: async () => ({ cookie: 'c', ajaxKey: 'k' })
+    },
+    adcApi: {
+      getCameraSnapshotUrl: async () => null,
+      authenticatedGet: async () => ({})
+    }
+  });
+
+  delegate.createController();
+  assert.ok(createdControllerOpts);
+  assert.equal(createdControllerOpts.cameraStreamCount, 2);
+
+  const prepResp = await new Promise((resolve, reject) => {
+    delegate.prepareStream({
+      sessionID: 'sess-1',
+      targetAddress: '127.0.0.1',
+      addressVersion: 'ipv4',
+      video: {
+        port: 52000,
+        srtpCryptoSuite: 0,
+        srtp_key: crypto.randomBytes(16),
+        srtp_salt: crypto.randomBytes(14)
+      }
+    }, (err, res) => (err ? reject(err) : resolve(res)));
+  });
+  assert.equal(prepResp.video.ssrc, 12345678);
+  assert.ok(prepResp.video.port > 0);
+  delegate.handleStreamRequest({ sessionID: 'sess-1', type: 'stop' }, () => {});
+});
+
 test('repository files stay strictly generic without personal emails, credentials, or device MACs', async () => {
   async function collectFiles(dir) {
     const entries = await readdir(dir, { withFileTypes: true });

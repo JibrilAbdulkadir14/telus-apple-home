@@ -3,7 +3,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const ALLOW_SCRIPTS_ARG =
-  '--allow-scripts=homebridge-config-ui-x,@homebridge/node-pty-prebuilt-multiarch,macos-temperature-sensor,osx-temperature-sensor';
+  '--allow-scripts=homebridge-config-ui-x,@homebridge/node-pty-prebuilt-multiarch,macos-temperature-sensor,osx-temperature-sensor,ffmpeg-for-homebridge';
 export const ALARMDOTCOM_PLUGIN = 'homebridge-node-alarm-dot-com';
 export const QOLSYS_PLUGIN = 'homebridge-qolsys';
 export const SONY_BRAVIA_PLUGIN = 'homebridge-bravia-enhanced';
@@ -168,11 +168,39 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.CameraHandler = void 0;
 const node_alarm_dot_com_1 = require("node-alarm-dot-com");
 const BaseHandler_1 = require("./BaseHandler");
+let AdcCameraStreamingDelegate = null;
+try {
+    ({ AdcCameraStreamingDelegate } = require("./adc-camera-streamer.cjs"));
+}
+catch { }
 const MOTION_HOLD_MS = 15000;
 class CameraHandler extends BaseHandler_1.BaseHandler {
     motionTimers = new Map();
+    streamDelegates = new Map();
     constructor(ctx) {
         super(ctx);
+    }
+    _attachCameraStreamController(accessory) {
+        if (!AdcCameraStreamingDelegate || this.streamDelegates.has(accessory.UUID)) {
+            return;
+        }
+        const hap = this.ctx.api?.hap;
+        if (!hap?.CameraController || typeof accessory.configureController !== 'function') {
+            return;
+        }
+        try {
+            const delegate = new AdcCameraStreamingDelegate({
+                accessory,
+                ctx: this.ctx,
+                adcApi: node_alarm_dot_com_1
+            });
+            accessory.configureController(delegate.createController());
+            this.streamDelegates.set(accessory.UUID, delegate);
+            this.ctx.api?.updatePlatformAccessories?.([accessory]);
+        }
+        catch (err) {
+            this.ctx.log?.warn?.(\`Could not attach live camera controller for "\${accessory.context.name}": \${err?.message || err}\`);
+        }
     }
     add(camera) {
         const { api, log, ignoredDevices } = this.ctx;
@@ -232,6 +260,7 @@ class CameraHandler extends BaseHandler_1.BaseHandler {
             .getCharacteristic(hap.Characteristic.MotionDetected)
             .removeAllListeners('get')
             .on('get', (callback) => callback(null, Boolean(accessory.context.motionDetected)));
+        this._attachCameraStreamController(accessory);
     }
     reconcileDoorbell(accessory, camera) {
         const { api } = this.ctx;
@@ -256,6 +285,7 @@ class CameraHandler extends BaseHandler_1.BaseHandler {
     }
     stat(accessory, camera) {
         this.reconcileDoorbell(accessory, camera);
+        this._attachCameraStreamController(accessory);
         const { api, log } = this.ctx;
         const hap = api.hap;
         const id = accessory.context.accID;

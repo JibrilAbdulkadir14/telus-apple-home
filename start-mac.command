@@ -67,6 +67,15 @@ if [[ ! -d "$NPM_GLOBAL_MODULES/homebridge-node-alarm-dot-com" ]]; then
   sudo npm install -g homebridge-node-alarm-dot-com </dev/tty
 fi
 
+if [[ ! -d "$NPM_GLOBAL_MODULES/werift" || ! -f "$NPM_GLOBAL_MODULES/ffmpeg-for-homebridge/ffmpeg" ]]; then
+  echo "-> Installing native TELUS Camera WebRTC & FFmpeg live streaming libraries (zero Docker/NAS)..."
+  sudo npm install -g --allow-scripts=ffmpeg-for-homebridge ffmpeg-for-homebridge werift </dev/tty
+  if [[ -f "$NPM_GLOBAL_MODULES/ffmpeg-for-homebridge/install.js" && ! -f "$NPM_GLOBAL_MODULES/ffmpeg-for-homebridge/ffmpeg" ]]; then
+    FF_VER="$(node -p 'require(process.argv[1]).version' "$NPM_GLOBAL_MODULES/ffmpeg-for-homebridge/package.json")"
+    sudo env "npm_package_version=$FF_VER" node "$NPM_GLOBAL_MODULES/ffmpeg-for-homebridge/install.js" </dev/tty || true
+  fi
+fi
+
 if [[ ! -d "$NPM_GLOBAL_MODULES/homebridge-qolsys" ]]; then
   echo "-> Installing Qolsys local Homebridge plugin..."
   sudo npm install -g --ignore-scripts homebridge-qolsys </dev/tty
@@ -158,9 +167,13 @@ STARTUP_OPTS_FILE="$STORAGE_DIR/.uix-hb-service-homebridge-startup.json"
 mkdir -p "$STORAGE_DIR"
 chmod 700 "$STORAGE_DIR" 2>/dev/null || true
 
-echo "-> Applying TELUS camera motion/vehicle alert patch..."
+echo "-> Applying TELUS live camera WebRTC/snapshot streaming & motion/doorbell alert patch..."
 ADC_PKG_DIR="$NPM_GLOBAL_MODULES/homebridge-node-alarm-dot-com"
 if [[ -d "$ADC_PKG_DIR/dist" ]]; then
+  if [[ -f "$SCRIPT_DIR/plugins/telus-camera-stream/adc-camera-streamer.cjs" ]]; then
+    sudo cp "$SCRIPT_DIR/plugins/telus-camera-stream/adc-camera-streamer.cjs" "$ADC_PKG_DIR/dist/handlers/adc-camera-streamer.cjs"
+    sudo chmod 644 "$ADC_PKG_DIR/dist/handlers/adc-camera-streamer.cjs"
+  fi
   sudo env "ADC_PKG_DIR=$ADC_PKG_DIR" node -e '
 const fs = require("node:fs");
 const path = require("node:path");
@@ -173,10 +186,26 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.CameraHandler = void 0;
 const node_alarm_dot_com_1 = require("node-alarm-dot-com");
 const BaseHandler_1 = require("./BaseHandler");
+let AdcCameraStreamingDelegate = null;
+try { ({ AdcCameraStreamingDelegate } = require("./adc-camera-streamer.cjs")); } catch {}
 const MOTION_HOLD_MS = 15000;
 class CameraHandler extends BaseHandler_1.BaseHandler {
     motionTimers = new Map();
+    streamDelegates = new Map();
     constructor(ctx) { super(ctx); }
+    _attachCameraStreamController(accessory) {
+        if (!AdcCameraStreamingDelegate || this.streamDelegates.has(accessory.UUID)) return;
+        const hap = this.ctx.api?.hap;
+        if (!hap?.CameraController || typeof accessory.configureController !== "function") return;
+        try {
+            const delegate = new AdcCameraStreamingDelegate({ accessory, ctx: this.ctx, adcApi: node_alarm_dot_com_1 });
+            accessory.configureController(delegate.createController());
+            this.streamDelegates.set(accessory.UUID, delegate);
+            this.ctx.api?.updatePlatformAccessories?.([accessory]);
+        } catch (err) {
+            this.ctx.log?.warn?.(\`Could not attach live camera controller for "\${accessory.context.name}": \${err?.message || err}\`);
+        }
+    }
     add(camera) {
         const { api, log, ignoredDevices } = this.ctx;
         const hap = api.hap;
@@ -215,6 +244,7 @@ class CameraHandler extends BaseHandler_1.BaseHandler {
         let ms = accessory.getService(hap.Service.MotionSensor);
         if (!ms) ms = accessory.addService(hap.Service.MotionSensor);
         ms.getCharacteristic(hap.Characteristic.MotionDetected).removeAllListeners("get").on("get", cb => cb(null, Boolean(accessory.context.motionDetected)));
+        this._attachCameraStreamController(accessory);
     }
     reconcileDoorbell(accessory, camera) {
         const hap = this.ctx.api.hap;
@@ -231,6 +261,7 @@ class CameraHandler extends BaseHandler_1.BaseHandler {
     }
     stat(accessory, camera) {
         this.reconcileDoorbell(accessory, camera);
+        this._attachCameraStreamController(accessory);
         const hap = this.ctx.api.hap;
         if (accessory.context.motionDetected && Date.now() >= (accessory.context.motionActiveUntil || 0)) {
             accessory.context.motionDetected = false;
