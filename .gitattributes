@@ -3,4 +3,11 @@
 *.ps1 text eol=crlf linguist-vendored
 *.cmd text eol=crlf linguist-vendored
 *.mjs linguist-vendored
-*.py text eol=lf
+*.cjs linguist-vendored
+*.js linguist-vendored
+*.html linguist-vendored
+*.css linguist-vendored
+*.yml linguist-vendored
+*.yaml linguist-vendored
+*.py text eol=lf -linguist-vendored
+tests/*.py text eol=lf -linguist-vendored

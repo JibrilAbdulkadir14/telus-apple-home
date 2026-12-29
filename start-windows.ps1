@@ -231,15 +231,35 @@ if ((Test-Path -LiteralPath $dysonPairUiSrc) -and (Test-Path -LiteralPath (Split
   Copy-Item -LiteralPath $dysonPairUiSrc -Destination $dysonPairUiDest -Force
 }
 
-# Lock Sony Bravia pairing & channel web UI (ports 8999/8998) strictly to 127.0.0.1 on this computer.
+# Lock Sony Bravia pairing & channel web UI (ports 8999/8998) strictly to 127.0.0.1 & install Sony TV Functions IRCC buttons.
 $braviaIndexJs = Join-Path $globalModules 'homebridge-bravia-enhanced\index.js'
 if (Test-Path -LiteralPath $braviaIndexJs) {
   $env:HB_BRAVIA_SEC_INDEX = $braviaIndexJs
   $patchBraviaLocalhostScript = @'
 const fs = require('node:fs');
 const fp = process.env.HB_BRAVIA_SEC_INDEX;
+const MARKER_BTN = '// TELUS-SONY-BUTTONS-PATCH-V1';
 const MARKER = '// TELUS-BRAVIA-LOCALHOST-PATCH-V1';
 let src = fs.readFileSync(fp, 'utf8').replace(/\r\n/g, '\n');
+let changed = false;
+if (!src.includes(MARKER_BTN) && src.includes('const VIRTUAL_INPUTS = [')) {
+  src = src.replace(
+    "const VIRTUAL_INPUTS = [\n  { name: 'Teletext', uri: 'ircc:Teletext' },",
+    "const VIRTUAL_INPUTS = [\n  { name: 'Nav Up', uri: 'ircc:Up', alwaysButton: true },\n  { name: 'Nav Down', uri: 'ircc:Down', alwaysButton: true },\n  { name: 'Nav Left', uri: 'ircc:Left', alwaysButton: true },\n  { name: 'Nav Right', uri: 'ircc:Right', alwaysButton: true },\n  { name: 'Select OK', uri: 'ircc:Confirm', alwaysButton: true },\n  { name: 'Back', uri: 'ircc:Return', alwaysButton: true },\n  { name: 'Exit', uri: 'ircc:Exit', alwaysButton: true },\n  { name: 'Volume Up', uri: 'ircc:VolumeUp', alwaysButton: true },\n  { name: 'Volume Down', uri: 'ircc:VolumeDown', alwaysButton: true },\n  { name: 'Mute Toggle', uri: 'ircc:Mute', alwaysButton: true },\n  { name: 'Play', uri: 'ircc:Play', alwaysButton: true },\n  { name: 'Pause', uri: 'ircc:Pause', alwaysButton: true },\n  { name: 'Stop', uri: 'ircc:Stop', alwaysButton: true },\n  { name: 'Rewind', uri: 'ircc:Rewind', alwaysButton: true },\n  { name: 'Fast Forward', uri: 'ircc:Forward', alwaysButton: true },\n  { name: 'Previous Track', uri: 'ircc:Prev', alwaysButton: true },\n  { name: 'Next Track', uri: 'ircc:Next', alwaysButton: true },\n  { name: 'Teletext', uri: 'ircc:Teletext' },"
+  );
+  src = src.replace(
+    "const IRCC_FALLBACK = {\n  Teletext: 'AAAAAQAAAAEAAAA/Aw==',",
+    "const IRCC_FALLBACK = {\n  Up: 'AAAAAQAAAAEAAAB0Aw==',\n  Down: 'AAAAAQAAAAEAAAB1Aw==',\n  Left: 'AAAAAQAAAAEAAAA0Aw==',\n  Right: 'AAAAAQAAAAEAAAAzAw==',\n  Confirm: 'AAAAAQAAAAEAAABlAw==',\n  Return: 'AAAAAgAAAJcAAAAjAw==',\n  Exit: 'AAAAAQAAAAEAAABjAw==',\n  VolumeUp: 'AAAAAQAAAAEAAAASAw==',\n  VolumeDown: 'AAAAAQAAAAEAAAATAw==',\n  Mute: 'AAAAAQAAAAEAAAAUAw==',\n  Play: 'AAAAAgAAAJcAAAAaAw==',\n  Pause: 'AAAAAgAAAJcAAAAZAw==',\n  Stop: 'AAAAAgAAAJcAAAAYAw==',\n  Rewind: 'AAAAAgAAAJcAAAAbAw==',\n  Forward: 'AAAAAgAAAJcAAAAcAw==',\n  Prev: 'AAAAAgAAAJcAAAA8Aw==',\n  Next: 'AAAAAgAAAJcAAAA9Aw==',\n  Teletext: 'AAAAAQAAAAEAAAA/Aw==',"
+  );
+  src = src.replace(
+    "  _initSideAccessories() {\n    if (!this.appsAccessory && !this.recordingsAccessory && !this.functionsAccessory) return;\n    const full = this._readFullScanCache();\n    const selUris = this.getSelectedChannelUris();\n    const picked = selUris.length ? this.getSelectedChannelsFromList(full, selUris) : full;\n    this._refreshSideAccessories(full, picked);\n  }",
+    "  _initSideAccessories() {\n    if (!this.appsAccessory && !this.recordingsAccessory && !this.functionsAccessory) return;\n    const full = this._readFullScanCache();\n    if (this.functionsAccessory && !full.some((c) => Array.isArray(c) && String(c[1] || '').indexOf('ircc:') === 0)) {\n      VIRTUAL_INPUTS.forEach((v) => {\n        if (!v.needs) full.push([v.name, v.uri, Characteristic.InputSourceType.OTHER]);\n      });\n    }\n    const selUris = this.getSelectedChannelUris();\n    const picked = selUris.length ? this.getSelectedChannelsFromList(full, selUris) : full;\n    this._refreshSideAccessories(full, picked);\n  }"
+  );
+  src = src.replace('if (keys && !keys[key]) return;', 'if (keys && !keys[key] && !v.alwaysButton) return;');
+  src = src.replace('if (this.power) this.sendRemoteFunction(key);', 'this.sendRemoteFunction(key);');
+  src = MARKER_BTN + '\n' + src;
+  changed = true;
+}
 if (!src.includes(MARKER) && src.includes('this.webServer = http.createServer')) {
   src = src.replace(
     '    this.webServer = http.createServer((req, res) => {',
@@ -263,8 +283,10 @@ if (!src.includes(MARKER) && src.includes('this.webServer = http.createServer'))
     "this.webServer.listen(this.channelSelectorPort, '0.0.0.0', () => {",
     "this.webServer.listen(this.channelSelectorPort, '127.0.0.1', () => {"
   );
-  fs.writeFileSync(fp, MARKER + '\n' + src, 'utf8');
+  src = MARKER + '\n' + src;
+  changed = true;
 }
+if (changed) fs.writeFileSync(fp, src, 'utf8');
 '@
   try {
     Invoke-NodeCjs $patchBraviaLocalhostScript | Out-Null
@@ -1328,6 +1350,14 @@ const globalModules = process.argv[4] || process.env.UIX_CUSTOM_PLUGIN_PATH || '
 const configFile = path.join(storageDir, 'config.json');
 const valveStateFile = path.join(storageDir, 'macbook-valve.json');
 const valveLogFile = path.join(storageDir, 'valve.log');
+const lanSyncFile = path.join(storageDir, 'lan-sync.cjs');
+
+let LanSyncNode = null;
+try {
+  if (fs.existsSync(lanSyncFile)) {
+    ({ LanSyncNode } = require(lanSyncFile));
+  }
+} catch {}
 
 const POLL_MS = 10000;
 const TAKEOVER_MISS_THRESHOLD = 3; // ~30s of confirmed MacBook sleep before Windows takes over
@@ -1338,6 +1368,7 @@ let mode = 'INIT'; // 'STANDBY' | 'ACTIVE'
 let hbChild = null;
 let stoppingChild = false;
 let standbyServer = null;
+let syncNode = null;
 let shuttingDown = false;
 let reconciling = false;
 let missedCount = 0;
@@ -1426,7 +1457,8 @@ function checkRemotePort(ip, port, matchStr, timeoutMs) {
         resolve(val);
       }
     };
-    const req = http.get({ host: ip, port, path: port === 51826 ? '/accessories' : '/', timeout: timeoutMs }, res => {
+    const reqPath = port === 51826 ? '/accessories' : (port === 51825 ? '/sync/ping' : '/');
+    const req = http.get({ host: ip, port, path: reqPath, timeout: timeoutMs }, res => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', chunk => {
@@ -1434,6 +1466,9 @@ function checkRemotePort(ip, port, matchStr, timeoutMs) {
       });
       res.on('end', () => {
         if (port === 51826 && res.statusCode === 470 && String(res.headers['content-type'] || '').includes('application/hap+json') && body.includes('-70401')) {
+          return done(true);
+        }
+        if (port === 51825 && res.statusCode === 200 && body.includes('"role":"macbook"')) {
           return done(true);
         }
         done(res.statusCode === 200 && body.includes(matchStr));
@@ -1448,11 +1483,12 @@ async function verifyRemoteHomebridgeUi(ip, localIps, timeoutMs = 1500) {
   if (!ip || localIps.has(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) {
     return false;
   }
-  const [uiOk, hapOk] = await Promise.all([
+  const [uiOk, hapOk, syncOk] = await Promise.all([
     checkRemotePort(ip, 8581, '<title>Homebridge</title>', timeoutMs),
-    checkRemotePort(ip, 51826, 'homebridge.io', timeoutMs)
+    checkRemotePort(ip, 51826, 'homebridge.io', timeoutMs),
+    checkRemotePort(ip, 51825, 'hb-lan-sync-v1', timeoutMs)
   ]);
-  return uiOk || hapOk;
+  return uiOk || hapOk || syncOk;
 }
 
 function buildPtrQuery(labels, unicastBit) {
@@ -1626,8 +1662,8 @@ async function detectMacBookPrimary() {
     for (let i = 0; i < all.length; i += 64) {
       const batch = all.slice(i, i + 64);
       const openIps = await Promise.all(batch.map(async ip => {
-        const [a, b] = await Promise.all([probeTcp(ip, 51826, 600), probeTcp(ip, 8581, 600)]);
-        return (a || b) ? ip : null;
+        const [a, b, c] = await Promise.all([probeTcp(ip, 51826, 600), probeTcp(ip, 51825, 600), probeTcp(ip, 8581, 600)]);
+        return (a || b || c) ? ip : null;
       }));
       for (const cand of openIps.filter(Boolean)) {
         if (await verifyRemoteHomebridgeUi(cand, localIps, 1500)) {
@@ -1790,6 +1826,9 @@ async function reconcile(isInitial = false) {
 
     if (check.active) {
       missedCount = 0;
+      if (syncNode) {
+        syncNode.syncWithPeer({ candidateIp: check.ip }).catch(() => {});
+      }
       if (mode !== 'STANDBY' || hbChild) {
         mode = 'STANDBY';
         await stopWindowsHomebridge(`MacBook Pro primary active at ${check.ip} (${check.via})`);
@@ -1832,11 +1871,40 @@ function shutdownValve() {
 process.on('SIGINT', shutdownValve);
 process.on('SIGTERM', shutdownValve);
 
+if (LanSyncNode) {
+  try {
+    syncNode = new LanSyncNode({
+      storageDir,
+      role: 'windows',
+      logger: logValve,
+      onAppliedChanges: async (changedPaths) => {
+        if (mode === 'ACTIVE' && hbChild && !stoppingChild && !shuttingDown) {
+          const { physical } = getNetworkSnapshot();
+          await stopWindowsHomebridge(`Applying incoming MacBook sync (${changedPaths.length} file(s))`);
+          await startWindowsHomebridge(physical, 'Reloaded after encrypted MacBook sync');
+        }
+      }
+    });
+    syncNode.start().then(() => {
+      logValve(`Encrypted LAN Sync active on port ${syncNode.syncPort} (UI: http://localhost:${syncNode.portalPort}/pair, key #${syncNode.keyFingerprint})`);
+    }).catch(err => {
+      logValve(`LAN Sync start warning: ${err?.message || err}`);
+    });
+  } catch (err) {
+    logValve(`LAN Sync init warning: ${err?.message || err}`);
+  }
+}
+
 logValve('MacBook-First Standby Valve starting...');
 void reconcile(true);
 setInterval(() => { void reconcile(false); }, POLL_MS);
 '@
 Set-Content -LiteralPath $valveScriptFile -Encoding UTF8 -Value $valveSource
+
+$lanSyncRepoFile = Join-Path $repoRoot 'lan-sync.cjs'
+if (Test-Path -LiteralPath $lanSyncRepoFile) {
+  Copy-Item -LiteralPath $lanSyncRepoFile -Destination (Join-Path $storageDir 'lan-sync.cjs') -Force
+}
 
 $nativeMdnsFile = Join-Path $storageDir 'windows-native-mdns.ps1'
 $nativeMdnsSource = @'
@@ -2055,8 +2123,10 @@ if ($hasSecureHomeKitFw) {
     'netsh advfirewall firewall delete rule name="Homebridge" >nul 2>&1',
     'netsh advfirewall firewall delete rule name="Homebridge (Node.js)" >nul 2>&1',
     'netsh advfirewall firewall delete rule name="Homebridge mDNS (UDP 5353)" >nul 2>&1',
+    'netsh advfirewall firewall delete rule name="Homebridge Sync Discovery (UDP 51825)" >nul 2>&1',
     'netsh advfirewall firewall delete rule name="Homebridge HomeKit (Local Wi-Fi)" >nul 2>&1',
     "netsh advfirewall firewall add rule name=`"Homebridge mDNS (UDP 5353)`" dir=in action=allow protocol=UDP localport=5353 remoteip=$lanCidrs profile=domain,private enable=yes",
+    "netsh advfirewall firewall add rule name=`"Homebridge Sync Discovery (UDP 51825)`" dir=in action=allow protocol=UDP localport=51825 remoteip=$lanCidrs profile=domain,private enable=yes",
     "netsh advfirewall firewall add rule name=`"Homebridge HomeKit (Local Wi-Fi)`" dir=in action=allow protocol=TCP localport=51000-59999 remoteip=$lanCidrs profile=domain,private enable=yes"
   ) -join ' & '
   try {

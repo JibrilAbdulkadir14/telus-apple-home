@@ -54,6 +54,15 @@ class ValveSummary:
 
 
 @dataclass(frozen=True)
+class LanSyncSummary:
+    configured: bool
+    key_fingerprint: str | None
+    last_peer_ip: str | None
+    sync_port_listening: bool | None
+    portal_listening: bool | None
+
+
+@dataclass(frozen=True)
 class HealthReport:
     storage_dir: str
     config_present: bool
@@ -66,6 +75,7 @@ class HealthReport:
     ui_listening: bool | None
     endpoints: list[BridgeEndpoint]
     valve: ValveSummary
+    lan_sync: LanSyncSummary | None = None
 
 
 def default_storage_dir(
@@ -167,6 +177,27 @@ def inspect_valve(storage_dir: Path) -> ValveSummary:
     )
 
 
+def inspect_lan_sync(
+    storage_dir: Path,
+    *,
+    probe_ports: bool = True,
+    port_checker: Callable[[str, int], bool] = check_tcp_port,
+) -> LanSyncSummary:
+    key_meta = _safe_load_json(storage_dir / "lan-sync-key.json") or {}
+    state_meta = _safe_load_json(storage_dir / "lan-sync-state.json") or {}
+    script_present = (storage_dir / "lan-sync.cjs").is_file()
+    fp = key_meta.get("fingerprint")
+    last_peer = state_meta.get("lastPeerIp")
+    configured = bool(script_present or fp)
+    return LanSyncSummary(
+        configured=configured,
+        key_fingerprint=str(fp) if isinstance(fp, str) and fp else None,
+        last_peer_ip=str(last_peer) if isinstance(last_peer, str) and last_peer else None,
+        sync_port_listening=port_checker("127.0.0.1", 51825) if probe_ports else None,
+        portal_listening=port_checker("127.0.0.1", 48002) if probe_ports else None,
+    )
+
+
 def build_health_report(
     storage_dir: Path,
     *,
@@ -254,6 +285,7 @@ def build_health_report(
 
     ui_listening = port_checker("127.0.0.1", ui_port) if probe_ports else None
     valve = inspect_valve(storage_dir)
+    lan_sync = inspect_lan_sync(storage_dir, probe_ports=probe_ports, port_checker=port_checker)
 
     return HealthReport(
         storage_dir=str(storage_dir),
@@ -267,6 +299,7 @@ def build_health_report(
         ui_listening=ui_listening,
         endpoints=endpoints,
         valve=valve,
+        lan_sync=lan_sync,
     )
 
 
@@ -314,6 +347,18 @@ def format_report(report: HealthReport) -> str:
             lines.append(f"  - MacBook last seen  : {report.valve.last_seen_at}")
         if report.valve.last_log_event:
             lines.append(f"  - Latest valve event : {report.valve.last_log_event}")
+
+    if report.lan_sync and report.lan_sync.configured:
+        lines.append("")
+        lines.append("Encrypted Bidirectional LAN Sync:")
+        if report.lan_sync.key_fingerprint:
+            lines.append(f"  - Key fingerprint    : #{report.lan_sync.key_fingerprint}")
+        if report.lan_sync.last_peer_ip:
+            lines.append(f"  - Last synced peer   : {report.lan_sync.last_peer_ip}")
+        if report.lan_sync.sync_port_listening is not None:
+            sync_state = "LIVE" if report.lan_sync.sync_port_listening else "offline"
+            portal_state = "LIVE" if report.lan_sync.portal_listening else "offline"
+            lines.append(f"  - Sync transport     : TCP :51825 [{sync_state}] | Local UI http://localhost:48002/pair [{portal_state}]")
 
     return "\n".join(lines)
 

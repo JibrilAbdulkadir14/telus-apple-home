@@ -54,8 +54,17 @@ class StatusInspectorTests(unittest.TestCase):
                 ],
             }
             (storage / "config.json").write_text(json.dumps(config), encoding="utf-8")
+            secret_sync_token = "HBSYNC1-SUPER_SECRET_SYNC_KEY_DO_NOT_LEAK_1234567890"
+            (storage / "lan-sync-key.json").write_text(
+                json.dumps({"fingerprint": "A1B2C3D4", "token": secret_sync_token}),
+                encoding="utf-8",
+            )
+            (storage / "lan-sync-state.json").write_text(
+                json.dumps({"lastPeerIp": "192.168.1.69"}),
+                encoding="utf-8",
+            )
 
-            open_ports = {8581, 51826, 56521}
+            open_ports = {8581, 51825, 51826, 56521, 48002}
             report = status.build_health_report(
                 storage,
                 probe_ports=True,
@@ -67,9 +76,12 @@ class StatusInspectorTests(unittest.TestCase):
             self.assertNotIn(secret_password, rendered)
             self.assertNotIn(secret_mfa, rendered)
             self.assertNotIn(secret_pin, rendered)
+            self.assertNotIn(secret_sync_token, rendered)
             self.assertNotIn("private_user@example.com", rendered)
             self.assertNotIn(secret_password, as_json)
             self.assertNotIn(secret_mfa, as_json)
+            self.assertNotIn(secret_sync_token, as_json)
+            self.assertIn("#A1B2C3D4", rendered)
 
             self.assertTrue(report.config_present)
             self.assertEqual(report.bridge_name, "Homebridge F5BF")

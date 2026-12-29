@@ -103,12 +103,32 @@ if [[ -f "$SCRIPT_DIR/plugins/dyson-pair-ui/credentials-generator-website.js" &&
 fi
 
 if [[ -f "$NPM_GLOBAL_MODULES/homebridge-bravia-enhanced/index.js" ]]; then
-  echo "-> Locking Sony Bravia pairing & channel web UI strictly to 127.0.0.1..."
+  echo "-> Locking Sony Bravia web UI strictly to 127.0.0.1 & ensuring Sony TV Functions IRCC buttons are installed..."
   sudo env "BRAVIA_SEC_INDEX=$NPM_GLOBAL_MODULES/homebridge-bravia-enhanced/index.js" node -e '
 const fs = require("node:fs");
 const fp = process.env.BRAVIA_SEC_INDEX;
+const MARKER_BTN = "// TELUS-SONY-BUTTONS-PATCH-V1";
 const MARKER = "// TELUS-BRAVIA-LOCALHOST-PATCH-V1";
 let src = fs.readFileSync(fp, "utf8").replace(/\r\n/g, "\n");
+let changed = false;
+if (!src.includes(MARKER_BTN) && src.includes("const VIRTUAL_INPUTS = [")) {
+  src = src.replace(
+    "const VIRTUAL_INPUTS = [\n  { name: \x27Teletext\x27, uri: \x27ircc:Teletext\x27 },",
+    "const VIRTUAL_INPUTS = [\n  { name: \x27Nav Up\x27, uri: \x27ircc:Up\x27, alwaysButton: true },\n  { name: \x27Nav Down\x27, uri: \x27ircc:Down\x27, alwaysButton: true },\n  { name: \x27Nav Left\x27, uri: \x27ircc:Left\x27, alwaysButton: true },\n  { name: \x27Nav Right\x27, uri: \x27ircc:Right\x27, alwaysButton: true },\n  { name: \x27Select OK\x27, uri: \x27ircc:Confirm\x27, alwaysButton: true },\n  { name: \x27Back\x27, uri: \x27ircc:Return\x27, alwaysButton: true },\n  { name: \x27Exit\x27, uri: \x27ircc:Exit\x27, alwaysButton: true },\n  { name: \x27Volume Up\x27, uri: \x27ircc:VolumeUp\x27, alwaysButton: true },\n  { name: \x27Volume Down\x27, uri: \x27ircc:VolumeDown\x27, alwaysButton: true },\n  { name: \x27Mute Toggle\x27, uri: \x27ircc:Mute\x27, alwaysButton: true },\n  { name: \x27Play\x27, uri: \x27ircc:Play\x27, alwaysButton: true },\n  { name: \x27Pause\x27, uri: \x27ircc:Pause\x27, alwaysButton: true },\n  { name: \x27Stop\x27, uri: \x27ircc:Stop\x27, alwaysButton: true },\n  { name: \x27Rewind\x27, uri: \x27ircc:Rewind\x27, alwaysButton: true },\n  { name: \x27Fast Forward\x27, uri: \x27ircc:Forward\x27, alwaysButton: true },\n  { name: \x27Previous Track\x27, uri: \x27ircc:Prev\x27, alwaysButton: true },\n  { name: \x27Next Track\x27, uri: \x27ircc:Next\x27, alwaysButton: true },\n  { name: \x27Teletext\x27, uri: \x27ircc:Teletext\x27 },"
+  );
+  src = src.replace(
+    "const IRCC_FALLBACK = {\n  Teletext: \x27AAAAAQAAAAEAAAA/Aw==\x27,",
+    "const IRCC_FALLBACK = {\n  Up: \x27AAAAAQAAAAEAAAB0Aw==\x27,\n  Down: \x27AAAAAQAAAAEAAAB1Aw==\x27,\n  Left: \x27AAAAAQAAAAEAAAA0Aw==\x27,\n  Right: \x27AAAAAQAAAAEAAAAzAw==\x27,\n  Confirm: \x27AAAAAQAAAAEAAABlAw==\x27,\n  Return: \x27AAAAAgAAAJcAAAAjAw==\x27,\n  Exit: \x27AAAAAQAAAAEAAABjAw==\x27,\n  VolumeUp: \x27AAAAAQAAAAEAAAASAw==\x27,\n  VolumeDown: \x27AAAAAQAAAAEAAAATAw==\x27,\n  Mute: \x27AAAAAQAAAAEAAAAUAw==\x27,\n  Play: \x27AAAAAgAAAJcAAAAaAw==\x27,\n  Pause: \x27AAAAAgAAAJcAAAAZAw==\x27,\n  Stop: \x27AAAAAgAAAJcAAAAYAw==\x27,\n  Rewind: \x27AAAAAgAAAJcAAAAbAw==\x27,\n  Forward: \x27AAAAAgAAAJcAAAAcAw==\x27,\n  Prev: \x27AAAAAgAAAJcAAAA8Aw==\x27,\n  Next: \x27AAAAAgAAAJcAAAA9Aw==\x27,\n  Teletext: \x27AAAAAQAAAAEAAAA/Aw==\x27,"
+  );
+  src = src.replace(
+    "  _initSideAccessories() {\n    if (!this.appsAccessory && !this.recordingsAccessory && !this.functionsAccessory) return;\n    const full = this._readFullScanCache();\n    const selUris = this.getSelectedChannelUris();\n    const picked = selUris.length ? this.getSelectedChannelsFromList(full, selUris) : full;\n    this._refreshSideAccessories(full, picked);\n  }",
+    "  _initSideAccessories() {\n    if (!this.appsAccessory && !this.recordingsAccessory && !this.functionsAccessory) return;\n    const full = this._readFullScanCache();\n    if (this.functionsAccessory && !full.some((c) => Array.isArray(c) && String(c[1] || \x27\x27).indexOf(\x27ircc:\x27) === 0)) {\n      VIRTUAL_INPUTS.forEach((v) => {\n        if (!v.needs) full.push([v.name, v.uri, Characteristic.InputSourceType.OTHER]);\n      });\n    }\n    const selUris = this.getSelectedChannelUris();\n    const picked = selUris.length ? this.getSelectedChannelsFromList(full, selUris) : full;\n    this._refreshSideAccessories(full, picked);\n  }"
+  );
+  src = src.replace("if (keys && !keys[key]) return;", "if (keys && !keys[key] && !v.alwaysButton) return;");
+  src = src.replace("if (this.power) this.sendRemoteFunction(key);", "this.sendRemoteFunction(key);");
+  src = MARKER_BTN + "\n" + src;
+  changed = true;
+}
 if (!src.includes(MARKER) && src.includes("this.webServer = http.createServer")) {
   src = src.replace(
     "    this.webServer = http.createServer((req, res) => {",
@@ -118,8 +138,10 @@ if (!src.includes(MARKER) && src.includes("this.webServer = http.createServer"))
     "this.webServer.listen(this.channelSelectorPort, \x270.0.0.0\x27, () => {",
     "this.webServer.listen(this.channelSelectorPort, \x27127.0.0.1\x27, () => {"
   );
-  fs.writeFileSync(fp, MARKER + "\n" + src, "utf8");
+  src = MARKER + "\n" + src;
+  changed = true;
 }
+if (changed) fs.writeFileSync(fp, src, "utf8");
 ' </dev/tty
 fi
 
@@ -569,6 +591,12 @@ function lookupMac(ip) {
   }
 })();
 '
+# Install Encrypted Bidirectional LAN Sync (MacBook <-> Windows) into ~/.homebridge
+if [[ -f "$SCRIPT_DIR/lan-sync.cjs" && -f "$SCRIPT_DIR/mac-sync-daemon.cjs" ]]; then
+  cp "$SCRIPT_DIR/lan-sync.cjs" "$STORAGE_DIR/lan-sync.cjs"
+  cp "$SCRIPT_DIR/mac-sync-daemon.cjs" "$STORAGE_DIR/mac-sync-daemon.cjs"
+fi
+
 # Restore permissions on config/startup files so the non-root launchd user can read/write them cleanly.
 TARGET_USER="${SUDO_USER:-$USER}"
 chown -R "$TARGET_USER" "$STORAGE_DIR" 2>/dev/null || sudo chown -R "$TARGET_USER" "$STORAGE_DIR" 2>/dev/null || true
@@ -589,6 +617,44 @@ else
     sudo env "PATH=$PATH" hb-service start --user "$TARGET_USER" -U "$STORAGE_DIR" </dev/tty
 fi
 
+if [[ -f "$STORAGE_DIR/mac-sync-daemon.cjs" ]]; then
+  echo "-> Registering and starting Encrypted MacBook <-> Windows LAN Sync daemon..."
+  SYNC_PLIST="/Library/LaunchDaemons/com.homebridge.lansync.plist"
+  NODE_BIN="$(command -v node)"
+  sudo tee "$SYNC_PLIST" >/dev/null <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.homebridge.lansync</string>
+  <key>UserName</key>
+  <string>$TARGET_USER</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$NODE_BIN</string>
+    <string>$STORAGE_DIR/mac-sync-daemon.cjs</string>
+    <string>$STORAGE_DIR</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>$STORAGE_DIR</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>$STORAGE_DIR/lan-sync.log</string>
+  <key>StandardErrorPath</key>
+  <string>$STORAGE_DIR/lan-sync.log</string>
+</dict>
+</plist>
+EOF
+  sudo chown root:wheel "$SYNC_PLIST"
+  sudo chmod 644 "$SYNC_PLIST"
+  sudo launchctl unload "$SYNC_PLIST" >/dev/null 2>&1 || true
+  sudo launchctl load -w "$SYNC_PLIST" >/dev/null 2>&1 || true
+fi
+
 echo "-> Waiting for Homebridge UI on http://localhost:8581 ..."
 for _ in {1..30}; do
   if curl -fsS "http://127.0.0.1:8581" >/dev/null 2>&1; then
@@ -607,3 +673,4 @@ echo "  - TELUS Security: Child Bridge QR in Homebridge UI -> Plugins -> TELUS S
 echo "  - Sony Bravia TVs: Pair PIN & discover more TVs at http://localhost:8999/pair"
 echo "  - Dyson Smart Home: Guided 2FA & auto-IP pairing at http://localhost:48000/pair"
 echo "  - Whirlpool Washer & Dryer: Guided account pairing at http://localhost:48001/pair"
+echo "  - MacBook <-> Windows Encrypted Sync: http://localhost:48002/pair  (or run: bash ./sync-homebridge.command)"

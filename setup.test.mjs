@@ -637,6 +637,252 @@ test('Dyson Bravia-style pairing portal decrypts manifest, auto-saves to config.
   }
 });
 
+test('Encrypted Bidirectional LAN Sync syncs Dyson, Whirlpool vault, Sony Functions & new devices while enforcing X25519+AES-256-GCM & RCE/CSRF guards', async () => {
+  const {
+    LanSyncNode,
+    formatSyncToken,
+    parseSyncToken,
+    isAllowedSyncRelativePath
+  } = require('./lan-sync.cjs');
+  const { EncryptedVault } = require('./plugins/homebridge-whirlpool-laundry/lib/whirlpool-client.js');
+
+  // 1. Strict path whitelist & RCE extension blocklist
+  assert.equal(isAllowedSyncRelativePath('config.json'), true);
+  assert.equal(isAllowedSyncRelativePath('.uix-dashboard.json'), true);
+  assert.equal(isAllowedSyncRelativePath('persist/AccessoryInfo.0EAABBCCDDEE.json'), true);
+  assert.equal(isAllowedSyncRelativePath('persist/IdentifierCache.0EAABBCCDDEE.json'), true);
+  assert.equal(isAllowedSyncRelativePath('accessories/cachedAccessories.0EAABBCCDDEE'), true);
+  assert.equal(isAllowedSyncRelativePath('plugin-persist/homebridge-whirlpool-laundry/session.enc.json'), true);
+  assert.equal(isAllowedSyncRelativePath('plugin-persist/homebridge-bravia/sonycookie_Living Room TV'), true);
+  for (const forbiddenPath of [
+    '../config.json',
+    'persist/../../etc/passwd',
+    'C:\\Windows\\System32\\cmd.exe',
+    '/etc/passwd',
+    'windows-standby-valve.cjs',
+    'lan-sync-key.json',
+    'auth.json',
+    '.uix-secrets',
+    'plugin-persist/evil/payload.js',
+    'plugin-persist/evil/payload.cjs',
+    'plugin-persist/evil/payload.ps1',
+    'plugin-persist/evil/payload.sh',
+    'plugin-persist/evil/payload.command',
+    'plugin-persist/evil/payload.exe',
+    'plugin-persist/evil/.hidden'
+  ]) {
+    assert.equal(isAllowedSyncRelativePath(forbiddenPath), false, `Expected ${forbiddenPath} to be blocked`);
+  }
+
+  // Token checksum validation
+  const rawKey = crypto.randomBytes(32);
+  const validTok = formatSyncToken(rawKey);
+  assert.deepEqual(parseSyncToken(validTok), rawKey);
+  assert.throws(() => parseSyncToken(validTok.slice(0, -2) + 'AA'), /checksum|format|length/i);
+
+  const macDir = await mkdtemp(path.join(os.tmpdir(), 'hb-mac-sync-'));
+  const winDir = await mkdtemp(path.join(os.tmpdir(), 'hb-win-sync-'));
+  let macNode = null;
+  let winNode = null;
+
+  try {
+    // Seed MacBook storage: has Dyson paired + Sony TV with Functions & Mute ON + paired Apple Home AccessoryInfo
+    await writeFile(path.join(macDir, 'config.json'), JSON.stringify({
+      bridge: { name: 'Homebridge TEST', username: '0E:AA:BB:CC:DD:01', port: 51826, pin: '111-22-333', advertiser: 'ciao', bind: ['en0'] },
+      accessories: [],
+      platforms: [
+        { name: 'Config', port: 8581, platform: 'config', host: '127.0.0.1', auth: 'form' },
+        {
+          name: 'TELUS Security',
+          platform: 'Alarmdotcom',
+          username: 'owner-login',
+          password: 'owner-password',
+          mfaCookie: 'mfa-token-xyz',
+          _bridge: { username: '0E:AA:BB:CC:DD:02', port: 56521, name: 'TELUS Security Bridge' }
+        },
+        {
+          name: 'Sony Bravia TV',
+          platform: 'BraviaPlatform',
+          autoscan: true,
+          tvs: [{
+            name: 'Family TV',
+            ip: '192.168.10.20',
+            mac: 'AA:BB:CC:11:22:33',
+            serverPort: 8999,
+            externalaccessory: true,
+            functionsAccessory: true,
+            muteSwitch: true
+          }],
+          _bridge: { username: '0E:AA:BB:CC:DD:03', port: 54821, name: 'Sony Bravia TV Bridge' }
+        },
+        {
+          name: 'Dyson',
+          platform: 'DysonPureCoolPlatform',
+          devices: [{
+            serialNumber: 'DYSON-TEST-001',
+            ipAddress: '192.168.10.88',
+            credentials: Buffer.from(JSON.stringify({ serialNumber: 'DYSON-TEST-001', Name: 'Purifier' })).toString('base64')
+          }],
+          credentialsGeneratorPort: 48000,
+          _bridge: { username: '0E:AA:BB:CC:DD:04', port: 55412, name: 'Dyson Smart Home Bridge' }
+        },
+        {
+          name: 'Whirlpool Laundry',
+          platform: 'WhirlpoolLaundryPlatform',
+          brand: 'whirlpool',
+          region: 'US',
+          pairingPort: 48001,
+          _bridge: { username: '0E:AA:BB:CC:DD:05', port: 55841, name: 'Whirlpool Laundry Bridge' }
+        }
+      ]
+    }, null, 2));
+
+    const macPersist = path.join(macDir, 'persist');
+    const macBraviaPersist = path.join(macDir, 'plugin-persist', 'homebridge-bravia');
+    await writeFile(path.join(macDir, '.uix-dashboard.json'), JSON.stringify({ rooms: ['Laundry', 'Living Room'] }));
+    await import('node:fs').then(({ mkdirSync }) => {
+      mkdirSync(macPersist, { recursive: true });
+      mkdirSync(macBraviaPersist, { recursive: true });
+    });
+    await writeFile(path.join(macPersist, 'AccessoryInfo.0EAABBCCDD04.json'), JSON.stringify({
+      displayName: 'Dyson Smart Home Bridge',
+      configVersion: 5,
+      pairedClients: { 'IOS-UUID-1': 'pubkeyhex' }
+    }));
+    await writeFile(path.join(macBraviaPersist, 'sonycookie_Family TV'), 'auth=sony-session-cookie');
+
+    // Seed Windows storage (newer mtime!): empty Dyson devices:[], no Sony functions yet, but HAS Whirlpool Washer/Dryer vault paired!
+    await new Promise(r => setTimeout(r, 25));
+    await writeFile(path.join(winDir, 'config.json'), JSON.stringify({
+      bridge: { name: 'Homebridge TEST', username: '0E:AA:BB:CC:DD:01', port: 51826, pin: '111-22-333', advertiser: 'ciao', bind: ['0.0.0.0', 'Wi-Fi'] },
+      accessories: [],
+      platforms: [
+        { name: 'Config', port: 8581, platform: 'config', host: '127.0.0.1', auth: 'form' },
+        {
+          name: 'Sony Bravia TV',
+          platform: 'BraviaPlatform',
+          autoscan: true,
+          tvs: [{
+            name: 'Family TV',
+            ip: '192.168.10.20',
+            mac: 'AA:BB:CC:11:22:33',
+            serverPort: 8999,
+            externalaccessory: true
+          }],
+          _bridge: { username: '0E:AA:BB:CC:DD:03', port: 54821, name: 'Sony Bravia TV Bridge' }
+        },
+        {
+          name: 'Dyson',
+          platform: 'DysonPureCoolPlatform',
+          devices: [],
+          credentialsGeneratorPort: 48000,
+          _bridge: { username: '0E:AA:BB:CC:DD:04', port: 55412, name: 'Dyson Smart Home Bridge' }
+        },
+        {
+          name: 'Whirlpool Laundry',
+          platform: 'WhirlpoolLaundryPlatform',
+          brand: 'whirlpool',
+          region: 'US',
+          pairingPort: 48001,
+          _bridge: { username: '0E:AA:BB:CC:DD:99', port: 55999, name: 'Whirlpool Laundry Bridge' }
+        }
+      ]
+    }, null, 2));
+
+    const winPersist = path.join(winDir, 'persist');
+    await import('node:fs').then(({ mkdirSync }) => mkdirSync(winPersist, { recursive: true }));
+    // Unpaired placeholder on Windows must NOT overwrite MacBook's paired AccessoryInfo!
+    await writeFile(path.join(winPersist, 'AccessoryInfo.0EAABBCCDD04.json'), JSON.stringify({
+      displayName: 'Dyson Smart Home Bridge',
+      configVersion: 1,
+      pairedClients: {}
+    }));
+    const winWpVault = new EncryptedVault(path.join(winDir, 'plugin-persist', 'homebridge-whirlpool-laundry'));
+    winWpVault.save({ email: 'laundry@example.com', password: 'washer-dryer-secret', refreshToken: 'wp-rt-1' });
+
+    macNode = new LanSyncNode({
+      storageDir: macDir,
+      role: 'macbook',
+      syncPort: 0,
+      portalPort: 0,
+      allowLoopbackPeers: true,
+      enableWatcher: false,
+      enableDiscovery: false,
+      networkInterfacesFn: () => ({ en0: [{ family: 'IPv4', address: '192.168.10.10', netmask: '255.255.255.0', internal: false }] })
+    });
+    winNode = new LanSyncNode({
+      storageDir: winDir,
+      role: 'windows',
+      syncPort: 0,
+      portalPort: 0,
+      allowLoopbackPeers: true,
+      enableWatcher: false,
+      enableDiscovery: false,
+      networkInterfacesFn: () => ({ 'Wi-Fi': [{ family: 'IPv4', address: '192.168.10.11', netmask: '255.255.255.0', internal: false }] })
+    });
+
+    await macNode.start();
+    await winNode.start();
+
+    // Before pairing keys match, sync must fail with 401 key mismatch
+    const mismatchRes = await winNode.syncWithPeer({ candidateIp: '127.0.0.1', targetPort: macNode.syncPort });
+    assert.equal(mismatchRes.ok, false);
+    assert.match(String(mismatchRes.error), /mismatch/i);
+
+    // Localhost portal CSRF & Host guard check
+    const badPortalOrigin = await fetch(`http://localhost:${winNode.portalPort}/api/sync-now`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: '{}'
+    });
+    assert.equal(badPortalOrigin.status, 403);
+
+    // Pair Windows with MacBook's HBSYNC1 token and run bidirectional sync!
+    winNode.setPairingToken(macNode.getPairingToken());
+    const sync1 = await winNode.syncWithPeer({ candidateIp: '127.0.0.1', targetPort: macNode.syncPort });
+    assert.equal(sync1.ok, true);
+
+    // Verify Windows received Dyson, Sony Functions/Mute, Sony cookie, TELUS, and paired Dyson AccessoryInfo while keeping Windows bind!
+    const winCfg1 = JSON.parse(await readFile(path.join(winDir, 'config.json'), 'utf8'));
+    assert.deepEqual(winCfg1.bridge.bind, ['0.0.0.0', 'Wi-Fi']);
+    const winDyson = winCfg1.platforms.find(p => p.platform === 'DysonPureCoolPlatform');
+    assert.equal(winDyson.devices.length, 1);
+    assert.equal(winDyson.devices[0].serialNumber, 'DYSON-TEST-001');
+    const winBravia = winCfg1.platforms.find(p => p.platform === 'BraviaPlatform');
+    assert.equal(winBravia.tvs[0].functionsAccessory, true);
+    assert.equal(winBravia.tvs[0].muteSwitch, true);
+    const winPairedDyson = JSON.parse(await readFile(path.join(winPersist, 'AccessoryInfo.0EAABBCCDD04.json'), 'utf8'));
+    assert.equal(Object.keys(winPairedDyson.pairedClients).length, 1);
+    const winSonyCookie = await readFile(path.join(winDir, 'plugin-persist', 'homebridge-bravia', 'sonycookie_Family TV'), 'utf8');
+    assert.equal(winSonyCookie, 'auth=sony-session-cookie');
+
+    // Verify MacBook received Windows's Whirlpool encrypted vault (decryptable!) while keeping MacBook bind ['en0']!
+    const macCfg1 = JSON.parse(await readFile(path.join(macDir, 'config.json'), 'utf8'));
+    assert.deepEqual(macCfg1.bridge.bind, ['en0']);
+    const macWpVault = new EncryptedVault(path.join(macDir, 'plugin-persist', 'homebridge-whirlpool-laundry'));
+    const macWpCreds = macWpVault.load();
+    assert.equal(macWpCreds.email, 'laundry@example.com');
+    assert.equal(macWpCreds.password, 'washer-dryer-secret');
+
+    // Round 2: Add a brand-new plugin/device on Windows -> syncs automatically to MacBook!
+    winCfg1.platforms.push({
+      name: 'Garage Smart Plug',
+      platform: 'GoveeHomebridgePlugin',
+      _bridge: { username: '0E:AA:BB:CC:DD:77', port: 57111, name: 'Govee Bridge' }
+    });
+    await writeFile(path.join(winDir, 'config.json'), JSON.stringify(winCfg1, null, 2));
+    const sync2 = await winNode.syncWithPeer({ candidateIp: '127.0.0.1', targetPort: macNode.syncPort });
+    assert.equal(sync2.ok, true);
+    const macCfg2 = JSON.parse(await readFile(path.join(macDir, 'config.json'), 'utf8'));
+    assert.ok(macCfg2.platforms.some(p => p.platform === 'GoveeHomebridgePlugin'));
+  } finally {
+    if (winNode) await winNode.stop();
+    if (macNode) await macNode.stop();
+    await rm(macDir, { recursive: true, force: true });
+    await rm(winDir, { recursive: true, force: true });
+  }
+});
+
 test('repository files stay strictly generic without personal emails, credentials, or device MACs', async () => {
   async function collectFiles(dir) {
     const entries = await readdir(dir, { withFileTypes: true });

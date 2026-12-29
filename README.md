@@ -10,8 +10,9 @@ Bring your **TELUS SmartHome Security** system (Qolsys IQ Panel, sensors, smart 
 
 Clone or download a reviewed revision, inspect the scripts, and run only the local copies from the repository directory. Do not pipe live internet downloads into Bash or PowerShell.
 
-- **Local Computer Sign-In Required (`127.0.0.1` Only, Accessories Tab Preserved):** Homebridge UI (`http://localhost:8581`, with mandatory `auth: "form"` login and local Accessory Control enabled exclusively for same-machine loopback connections) and every guided pairing portal (`http://localhost:8999/pair`, `http://localhost:48000/pair`, `http://localhost:48001/pair`) bind strictly to `127.0.0.1` with loopback `Host` and `Origin` validation. No other phone, laptop, or guest on Wi-Fi can open your Homebridge dashboard, pairing websites, or unauthenticated HAP endpoints—you must be signed in on that computer.
-- **HomeKit-Only LAN Firewall:** On Windows, inbound firewall rules allow **only** encrypted Apple Home HAP Child Bridge traffic (`TCP 51000-59999`) and mDNS discovery (`UDP 5353`) on your private local network, blocking `8581`, `8998–8999`, `48000`, and `48001` from the LAN.
+- **Local Computer Sign-In Required (`127.0.0.1` Only, Accessories Tab Preserved):** Homebridge UI (`http://localhost:8581`, with mandatory `auth: "form"` login and local Accessory Control enabled exclusively for same-machine loopback connections) and every guided pairing portal (`http://localhost:8999/pair`, `http://localhost:48000/pair`, `http://localhost:48001/pair`, `http://localhost:48002/pair`) bind strictly to `127.0.0.1` with loopback `Host` and `Origin` validation. No other phone, laptop, or guest on Wi-Fi can open your Homebridge dashboard, pairing websites, or unauthenticated HAP endpoints—you must be signed in on that computer.
+- **Encrypted Bidirectional LAN Sync (`TCP 51825`, X25519 + AES-256-GCM):** MacBook Pro and Windows sync devices, Child Bridge pairings, Dyson purifiers, Whirlpool Washer & Dryer encrypted vaults, and Sony TV Functions automatically in both directions using mutual challenge-response authentication, ephemeral **X25519 ECDH** forward secrecy, **HKDF-SHA256** directional session keys, **AES-256-GCM** encryption, nonce replay protection, per-IP brute-force rate limiting, and a strict data-only file allowlist (blocking symlinks, path traversal, and executable/script extensions).
+- **HomeKit-Only LAN Firewall:** On Windows, inbound firewall rules allow **only** encrypted Apple Home HAP Child Bridge & LAN Sync traffic (`TCP 51000-59999`) and discovery (`UDP 5353`, `UDP 51825`) on your private local network, blocking `8581`, `8998–8999`, `48000`, `48001`, and `48002` from the LAN.
 - **Owner-Only Read/Write Rules:** Setup scripts enforce strict file system ACLs (`icacls /inheritance:r` granting access exclusively to the signed-in owner, `SYSTEM`, and `Administrators` on Windows; `umask 077` with `chmod 700` directories and `chmod 600` files on macOS) across `~/.homebridge` and local checkout files, and Whirlpool credentials are encrypted at rest with AES-256-GCM inside `plugin-persist`.
 - **Private Backups:** Keep backups encrypted at rest and transfer them through a trusted encrypted channel or removable drive. No installer collects or transmits your provider password, session token, or MFA cookie.
 
@@ -153,15 +154,32 @@ Sony Bravia (`Sony Bravia TV Bridge`), Dyson (`Dyson Smart Home Bridge`), and Wh
    - Both **6th Sense Cloud** and newer **AWS IoT** washers and dryers are discovered automatically and appear live on the page with cycle state, countdown minutes, and door status.
 3. In **`http://localhost:8581` -> Plugins -> Whirlpool Laundry -> Bridge Settings (wrench icon)**, scan the **Whirlpool Laundry Bridge** QR code in **Apple Home -> `+` -> Add Accessory**.
 
-### Step 5 — Sync Pairings Between Mac Primary & Windows Secondary
+### Step 5 — Automatic Encrypted Bidirectional Sync (MacBook ↔ Windows)
 
-Once paired on your primary Mac, export your own Homebridge backup from its local UI. Transfer it securely to Windows and run the following. Do not upload it to GitHub or a shared location:
+Once both computers share the same 256-bit `HBSYNC1-...` key (one-time link), **any device, plugin, Dyson, Whirlpool Washer/Dryer, or Sony TV Function added on EITHER MacBook OR Windows syncs automatically** in the background while keeping OS-specific network bindings (`Wi-Fi` vs `en0`) and `127.0.0.1` security intact.
 
-```powershell
-powershell -File .\start-windows.ps1 -ResyncFromMac -BackupPath "C:\path\to\your\homebridge-backup.tar.gz"
-```
+1. **One-Time Key Link (run once to pair MacBook & Windows):**
+   - On Windows PowerShell, print your local sync token:
+     ```powershell
+     powershell -File .\sync-homebridge.ps1 -ShowToken
+     ```
+   - On MacBook Terminal, link with that token and sync immediately:
+     ```sh
+     bash ./sync-homebridge.command --pair "HBSYNC1-..."
+     ```
+   *(Or open `http://localhost:48002/pair` locally on either computer.)*
 
-*(Or from local clone: `powershell -File "$env:USERPROFILE\telus-apple-home\start-windows.ps1" -ResyncFromMac -BackupPath "C:\path\to\your\homebridge-backup.tar.gz"`)*
+2. **Instant On-Demand Sync Anytime (e.g., right after adding Whirlpool Washer & Dryer, Dyson, or Sony TV Functions):**
+   - **MacBook Pro:**
+     ```sh
+     bash ./sync-homebridge.command
+     ```
+   - **Windows PC:**
+     ```powershell
+     powershell -File .\sync-homebridge.ps1
+     ```
+
+*(Offline air-gapped `.tar.gz` backup restore remains supported via `powershell -File .\start-windows.ps1 -ResyncFromMac -BackupPath "C:\path\to\your\homebridge-backup.tar.gz"`.)*
 
 ---
 
@@ -230,6 +248,7 @@ While running on a MacBook Pro or Windows PC, accessories show *"No Response"* o
 
 - [start-mac.command](start-mac.command) — 1-command automatic setup & auto-start launcher for macOS (MacBook Pro / Mac)
 - [start-windows.ps1](start-windows.ps1) & [start-windows.cmd](start-windows.cmd) — 1-command automatic setup & auto-start launcher for Windows
+- [lan-sync.cjs](lan-sync.cjs), [mac-sync-daemon.cjs](mac-sync-daemon.cjs), [sync-homebridge.command](sync-homebridge.command), & [sync-homebridge.ps1](sync-homebridge.ps1) — Bidirectional X25519 + AES-256-GCM encrypted LAN sync daemon, localhost pairing portal (`http://localhost:48002/pair`), and 1-command sync CLI for MacBook & Windows
 - [plugins/homebridge-whirlpool-laundry](plugins/homebridge-whirlpool-laundry/index.js) — Bundled Whirlpool, Maytag & KitchenAid Smart Washer & Dryer Child Bridge plugin with AES-256-GCM credential vault and localhost pairing UI (`http://localhost:48001/pair`)
 - [plugins/dyson-pair-ui](plugins/dyson-pair-ui/credentials-generator-website.js) — Guided localhost-only Dyson OTP + automatic MQTT IP pairing portal (`http://localhost:48000/pair`)
 - [sony-buttons-mac.command](sony-buttons-mac.command) & [sony-buttons-windows.ps1](sony-buttons-windows.ps1) — Optional 1-command installers to expose individual Sony Bravia Navigation, Volume buttons, Mute, and Playback buttons directly in Apple Home (macOS & Windows)
