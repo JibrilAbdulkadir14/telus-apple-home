@@ -104,25 +104,34 @@ Once paired with the same 256-bit `HBSYNC1-...` token (one-time setup), **any de
 
 ---
 
-## 24/7 Always-On NAS Setup (Keep Both MacBook & Windows Asleep!)
+## Next Phase / Roadmap — 24/7 Always-On NAS Migration (Keep Both MacBook & Windows Asleep)
 
-Without a NAS, **at least one** of your computers (MacBook Pro or Windows PC) needs to be awake on home Wi-Fi for Homebridge accessories and live camera feeds to respond in Apple Home. Adding a compact, low-power **NAS** (such as a **UGREEN NASync DXP2800**, **Synology DS224+**, **QNAP**, or a silent **$150 Intel N100 Mini PC / Raspberry Pi 5**) plugged into your router lets **both your MacBook AND Windows PC stay completely asleep or powered off 24/7** while your entire Apple Home stays online 100% of the time.
+> **Up Next:** Moving the primary bridge onto a dedicated low-power (~10–15W) **24/7 NAS / Home Server** plugged straight into the router so **both the MacBook Pro and Windows PC can stay completely shut down or asleep 24/7** with zero *"No Response"* downtime in Apple Home.
 
-[docker-compose.yml](docker-compose.yml) + [nas-startup.sh](nas-startup.sh) automatically install **all plugins, patches, Whirlpool, Peloton, Dyson, Sony Bravia, encrypted LAN Sync, and native TELUS Live Camera streaming (`werift` + `ffmpeg`)** inside Docker:
+### Hardware Options Ready to Drop In
 
-1. **Start the stack on your NAS:** Clone this repository onto your NAS and run:
+| Option | Recommended Hardware | Best For |
+| :--- | :--- | :--- |
+| **2-Bay NAS (Storage + 24/7 Apple Home)** | **UGREEN NASync DXP2800** or **Synology DS224+** | Running the full 24/7 Apple Home Docker stack **plus** personal cloud storage, Time Machine / Windows backups, and optional local camera recording |
+| **Compact Silent Home Server (No Hard Drives Needed)** | **Intel N100 Mini PC** or **Raspberry Pi 5** | Pure 24/7 Apple Home + live camera streaming at minimum cost & ~8–12W power draw (since live TELUS streams run in RAM and clips stay in TELUS Cloud) |
+
+### Turnkey 1-Step Migration (`docker-compose.yml` + `nas-startup.sh`)
+
+[docker-compose.yml](docker-compose.yml) + [nas-startup.sh](nas-startup.sh) are already pre-built to automatically install **all plugins, patches, Whirlpool, Peloton, Dyson, Sony Bravia, encrypted LAN Sync, and native TELUS Live Camera streaming (`werift` + `ffmpeg`)** on first boot:
+
+1. **Start the stack on your NAS / Mini PC:** Clone this repository and run:
    ```sh
    docker compose up -d
    ```
    *(Optional: run `docker compose --profile cameras up -d` if you also want **Scrypted** for Apple iCloud HomeKit Secure Video 10-day timeline clips or local NVR recording.)*
-2. **Bring all your devices & pairings over in 1 step (pick either method):**
-   - **Option A — Encrypted LAN Sync (Fastest):** Run one command inside the container with your existing `HBSYNC1-...` token while your MacBook or Windows PC is awake on Wi-Fi—it pulls your entire TELUS, Sony, Dyson, Whirlpool, and Peloton setup automatically:
+2. **Pull your entire setup over in 1 command (zero QR codes to re-scan):**
+   - **Option A — Encrypted LAN Sync (Fastest):** Run one command with your existing `HBSYNC1-...` token while your MacBook or Windows PC is awake on Wi-Fi—it transfers your entire TELUS, Sony, Dyson, Whirlpool, and Peloton configuration & pairings automatically:
      ```sh
      docker exec homebridge-telus node /homebridge/lan-sync.cjs --storage /homebridge --role nas --pair "HBSYNC1-..."
      docker restart homebridge-telus
      ```
    - **Option B — Backup Archive Restore:** Download a `.tar.gz` backup from `http://localhost:8581` on your MacBook, open `http://localhost:8581` on the NAS (via `ssh -L 8581:127.0.0.1:8581 <nas-user>@<NAS-IP>`), and click **Restore from Backup**.
-3. **Retire laptop/PC background services** once the NAS is live so two machines don't sign into Alarm.com at once (`sudo hb-service stop` on macOS; remove `Homebridge-AutoStart.vbs` or stop Homebridge on Windows). Every Apple Home tile, automation, and camera continues working seamlessly with **zero QR codes to re-scan**!
+3. **Let both computers sleep 24/7:** Stop the background service on MacBook (`sudo hb-service stop`) and Windows once the NAS is live so two machines don't sign into Alarm.com simultaneously. Every Apple Home tile, automation, and live camera feed stays online 24/7!
 
 ---
 
