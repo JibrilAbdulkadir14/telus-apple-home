@@ -3,7 +3,7 @@ const fs=require('node:fs'), os=require('node:os'), path=require('node:path')
 const {spawnSync}=require('node:child_process')
 const {action,remote,sony}=require('./sony-telus.cjs')
 const input='extInput:hdmi?port=2'
-const tvs=['Family room TV','Bedroom TV'].map((name,i)=>({name,ip:'192.168.1.'+(100+i),psk:'mock',volumeAccessory:true,volumeAccessoryType:i?'fan':'lightbulb',muteSwitch:true,functionsAccessory:true}))
+const tvs=['Primary TV','Secondary TV'].map((name,i)=>({name,ip:'10.0.0.'+(100+i),psk:'mock',volumeAccessory:true,volumeAccessoryType:i?'fan':'lightbulb',muteSwitch:true,functionsAccessory:true}))
 test('cleanup preserves all other settings, saves private backup, repeats safely',t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'test-sony-'))
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
@@ -43,7 +43,7 @@ test('Sony TV commands and HDMI guard',async()=>{
  await action(call,'volume',12)
  assert.equal(calls.pop()[2][0].volume,'12')
 })
-test('browser token, wrong origin, bedroom isolation and simulated Sony rejection',async t=>{
+test('browser token, wrong origin, secondary TV isolation and simulated Sony rejection',async t=>{
  const client=global.fetch
  const messages=[]
  t.mock.method(console,'log',(...a)=>messages.push(a))
@@ -67,6 +67,6 @@ test('browser token, wrong origin, bedroom isolation and simulated Sony rejectio
  assert.equal(requests.length,0)
  assert.equal((await (await post(1,'read')).json()).volume,15)
  assert.equal((await post(0,'up')).status,400)
- assert.equal(requests.at(-1),'http://192.168.1.100/sony/IRCC')
+ assert.equal(requests.at(-1),'http://10.0.0.100/sony/IRCC')
  assert.throws(()=>sony({...tvs[0],ip:'example.org'}))
 })

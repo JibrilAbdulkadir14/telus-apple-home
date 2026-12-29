@@ -252,7 +252,7 @@ test('mergeSmartHomePlatforms isolates Sony TVs and Dyson in separate Child Brid
   const makePort = () => portSeq++;
 
   const baseCfg = {
-    bridge: { name: 'Homebridge F5BF', username: '0E:DD:06:31:F5:BF', port: 51826, pin: '384-47-632' },
+    bridge: { name: 'Homebridge A1B2', username: '0E:AA:BB:CC:00:01', port: 51826, pin: '031-45-154' },
     platforms: [
       { name: 'Config', port: 8581, platform: 'config' },
       {
@@ -261,14 +261,14 @@ test('mergeSmartHomePlatforms isolates Sony TVs and Dyson in separate Child Brid
         username: 'keep-user',
         password: 'keep-password',
         mfaCookie: 'keep-mfa',
-        _bridge: { username: '0E:12:1A:16:F9:AB', port: 56521, name: 'TELUS Security Bridge' }
+        _bridge: { username: '0E:AA:BB:CC:00:02', port: 53101, name: 'TELUS Security Bridge' }
       }
     ]
   };
 
   const merged1 = mergeSmartHomePlatforms(baseCfg, {
     discoveredSonyTvs: [
-      { name: 'Living Room TV', ip: '192.168.10.20', mac: 'aa-bb-cc-11-22-33', modelName: 'XBR-75X800H' }
+      { name: 'Living Room TV', ip: '192.168.10.20', mac: 'aa-bb-cc-11-22-33', modelName: 'Bravia 4K TV' }
     ],
     makeMac,
     makePort
@@ -326,7 +326,7 @@ test('mergeSmartHomePlatforms isolates Sony TVs and Dyson in separate Child Brid
 
 test('configureSonyBraviaButtons and transformBraviaIndexJs enable/disable individual Sony controls safely', () => {
   const baseCfg = {
-    bridge: { name: 'Homebridge F5BF', username: '0E:DD:06:31:F5:BF', port: 51826, pin: '384-47-632' },
+    bridge: { name: 'Homebridge A1B2', username: '0E:AA:BB:CC:00:01', port: 51826, pin: '031-45-154' },
     platforms: [
       {
         name: 'TELUS Security',
@@ -334,7 +334,7 @@ test('configureSonyBraviaButtons and transformBraviaIndexJs enable/disable indiv
         username: 'keep-user',
         password: 'keep-password',
         mfaCookie: 'keep-mfa',
-        _bridge: { username: '0E:12:1A:16:F9:AB', port: 56521, name: 'TELUS Security Bridge' }
+        _bridge: { username: '0E:AA:BB:CC:00:02', port: 53101, name: 'TELUS Security Bridge' }
       },
       {
         name: 'Sony Bravia TV',
@@ -344,7 +344,7 @@ test('configureSonyBraviaButtons and transformBraviaIndexJs enable/disable indiv
           { name: 'Primary TV', ip: '192.168.10.20', serverPort: 8999, externalaccessory: true, soundoutput: 'speaker' },
           { name: 'Secondary TV', ip: '192.168.10.21', serverPort: 8998, externalaccessory: true, soundoutput: 'speaker' }
         ],
-        _bridge: { username: '0E:4A:8C:21:9B:3D', port: 54821, name: 'Sony Bravia TV Bridge' }
+        _bridge: { username: '0E:AA:BB:CC:00:03', port: 53102, name: 'Sony Bravia TV Bridge' }
       }
     ]
   };
@@ -703,14 +703,14 @@ test('Encrypted Bidirectional LAN Sync syncs Dyson, Whirlpool vault, Sony Functi
           username: 'owner-login',
           password: 'owner-password',
           mfaCookie: 'mfa-token-xyz',
-          _bridge: { username: '0E:AA:BB:CC:DD:02', port: 56521, name: 'TELUS Security Bridge' }
+          _bridge: { username: '0E:AA:BB:CC:DD:02', port: 53101, name: 'TELUS Security Bridge' }
         },
         {
           name: 'Sony Bravia TV',
           platform: 'BraviaPlatform',
           autoscan: true,
           tvs: [{
-            name: 'Family TV',
+            name: 'Living TV',
             ip: '192.168.10.20',
             mac: 'AA:BB:CC:11:22:33',
             serverPort: 8999,
@@ -718,7 +718,7 @@ test('Encrypted Bidirectional LAN Sync syncs Dyson, Whirlpool vault, Sony Functi
             functionsAccessory: true,
             muteSwitch: true
           }],
-          _bridge: { username: '0E:AA:BB:CC:DD:03', port: 54821, name: 'Sony Bravia TV Bridge' }
+          _bridge: { username: '0E:AA:BB:CC:DD:03', port: 53102, name: 'Sony Bravia TV Bridge' }
         },
         {
           name: 'Dyson',
@@ -754,7 +754,7 @@ test('Encrypted Bidirectional LAN Sync syncs Dyson, Whirlpool vault, Sony Functi
       configVersion: 5,
       pairedClients: { 'IOS-UUID-1': 'pubkeyhex' }
     }));
-    await writeFile(path.join(macBraviaPersist, 'sonycookie_Family TV'), 'auth=sony-session-cookie');
+    await writeFile(path.join(macBraviaPersist, 'sonycookie_Living TV'), 'auth=sony-session-cookie');
 
     // Seed Windows storage (newer mtime!): empty Dyson devices:[], no Sony functions yet, but HAS Whirlpool Washer/Dryer vault paired!
     await new Promise(r => setTimeout(r, 25));
@@ -768,13 +768,13 @@ test('Encrypted Bidirectional LAN Sync syncs Dyson, Whirlpool vault, Sony Functi
           platform: 'BraviaPlatform',
           autoscan: true,
           tvs: [{
-            name: 'Family TV',
+            name: 'Living TV',
             ip: '192.168.10.20',
             mac: 'AA:BB:CC:11:22:33',
             serverPort: 8999,
             externalaccessory: true
           }],
-          _bridge: { username: '0E:AA:BB:CC:DD:03', port: 54821, name: 'Sony Bravia TV Bridge' }
+          _bridge: { username: '0E:AA:BB:CC:DD:03', port: 53102, name: 'Sony Bravia TV Bridge' }
         },
         {
           name: 'Dyson',
@@ -858,7 +858,7 @@ test('Encrypted Bidirectional LAN Sync syncs Dyson, Whirlpool vault, Sony Functi
     assert.equal(winBravia.tvs[0].muteSwitch, true);
     const winPairedDyson = JSON.parse(await readFile(path.join(winPersist, 'AccessoryInfo.0EAABBCCDD04.json'), 'utf8'));
     assert.equal(Object.keys(winPairedDyson.pairedClients).length, 1);
-    const winSonyCookie = await readFile(path.join(winDir, 'plugin-persist', 'homebridge-bravia', 'sonycookie_Family TV'), 'utf8');
+    const winSonyCookie = await readFile(path.join(winDir, 'plugin-persist', 'homebridge-bravia', 'sonycookie_Living TV'), 'utf8');
     assert.equal(winSonyCookie, 'auth=sony-session-cookie');
 
     // Verify MacBook received Windows's Whirlpool encrypted vault (decryptable!) while keeping MacBook bind ['en0']!
@@ -1079,7 +1079,7 @@ test('TELUS native Janus WebRTC & snapshot CameraStreamingDelegate builds loopba
 
   // Verify _queryAlarmComLiveSource prefers ?isJanus=true / liveVideoSources Janus response over non-Janus proxyUrl
   const delegate = new AdcCameraStreamingDelegate({
-    accessory: { UUID: 'cam-uuid-1', context: { accID: '100-200', name: 'Backyard Camera', model: 'ADC-V722W' } },
+    accessory: { UUID: 'cam-uuid-1', context: { accID: '100-200', name: 'Outdoor Camera', model: 'ADC-V722W' } },
     ctx: {
       api: { hap: fakeHap },
       log: { info() {}, warn() {}, debug() {} },
@@ -1136,18 +1136,21 @@ test('repository files stay strictly generic without personal emails, credential
   }
 
   const forbidden = [
-    /@gmail\.com/i,
-    /jibril\.abdulkadir/i,
-    /groupinfra/i,
-    /CA-L8LNG4J3/i,
-    /0E:DD:06:31:F5:BF/i,
-    /44:E4:EE:/i,
-    /twoFactorAuthenticationId=/i
+    new RegExp('@' + 'gmail\\.com', 'i'),
+    new RegExp('jibril' + '[._-]*abdulkadir', 'i'),
+    new RegExp('group' + 'infra', 'i'),
+    new RegExp('CA-' + 'L8LNG4J3', 'i'),
+    new RegExp('0E:DD:' + '06:31:F5:BF', 'i'),
+    new RegExp('0E:12:' + '1A:16:F9:AB', 'i'),
+    new RegExp('384-' + '47-632'),
+    new RegExp('44:E4:' + 'EE:', 'i'),
+    new RegExp('192\\.168\\.1\\.' + '(?:69|242)\\b'),
+    new RegExp('XBR-' + '75X800H', 'i'),
+    new RegExp('twoFactorAuthenticationId' + '=', 'i')
   ];
 
   const files = await collectFiles(REPO_DIR);
   for (const fp of files) {
-    if (path.resolve(fp) === path.resolve(fileURLToPath(import.meta.url))) continue;
     const text = await readFile(fp, 'utf8');
     for (const rx of forbidden) {
       assert.equal(rx.test(text), false, `Found non-generic pattern ${rx} in ${path.relative(REPO_DIR, fp)}`);

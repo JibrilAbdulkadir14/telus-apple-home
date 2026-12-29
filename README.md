@@ -41,7 +41,7 @@ Clone or download a reviewed revision, inspect the scripts, and run only the loc
 Clone this repository and run [setup_all.py](setup_all.py)—it automatically detects **macOS**, **Windows**, or **Linux/NAS Docker** and sets up **every single integration in one shot** (Node.js 24 LTS, Homebridge, TELUS Security, Live Outdoor Cameras via `werift` + `FFmpeg`, Sony Bravia TVs + individual Remote Function & Mute tiles, Dyson, Whirlpool Washer & Dryer, Peloton Smart Bike, Encrypted Bidirectional Sync, Standby Valve, `127.0.0.1` security hardening, and reboot auto-start):
 
 ```sh
-git clone https://github.com/JibrilAbdulkadir14/telus-apple-home.git
+git clone <your-repo-url> telus-apple-home
 cd telus-apple-home
 python3 setup_all.py
 ```
@@ -90,12 +90,12 @@ What [start-windows.ps1](start-windows.ps1) does automatically:
 Each brand runs inside its **own isolated Child Bridge**, so adding or updating TVs, Dyson, Whirlpool, or Peloton **never** modifies or touches your TELUS Security login, 2FA cookie, or security sensors.
 
 1. **Sony Bravia TVs (`http://localhost:8999/pair`):** Turn on your Sony TVs (`Settings -> Network -> Remote Start -> On`), enter the 4-digit TV PIN at `http://localhost:8999/pair` (`:8998/pair` for TV #2), and add the TVs in **Apple Home -> `+` -> Add Accessory -> More Options...**.
-   - **Optional Individual Remote & TELUS Optik Cable Box Buttons:** Run `bash ./sony-buttons-mac.command` (macOS) or `powershell -File .\sony-buttons-windows.ps1` (Windows) to expose `Nav Up/Down/Left/Right`, `Select OK`, `Back`, `Home Menu`, `Volume`, `Mute`, and `Play/Pause` tiles in Apple Home. *(Note: TELUS `UIW4001E` boxes support HDMI-CEC control from Sony TVs; older Technicolor `UIW8001` boxes disable HDMI-CEC in firmware—see [SONY-TELUS.md](SONY-TELUS.md).)*
+   - **Optional Individual Remote & Cable Box Buttons:** Run `bash ./sony-buttons-mac.command` (macOS) or `powershell -File .\sony-buttons-windows.ps1` (Windows) to expose `Nav Up/Down/Left/Right`, `Select OK`, `Back`, `Home Menu`, `Volume`, `Mute`, and `Play/Pause` tiles in Apple Home. *(Note: HDMI-CEC-enabled Optik boxes forward Sony remote keys automatically; older non-CEC boxes ignore HDMI-CEC keys in firmware—see [SONY-TELUS.md](SONY-TELUS.md).)*
 2. **Dyson Smart Home (`http://localhost:48000/pair`):** Enter your MyDyson email + 6-digit OTP + password and click **Pair Dyson Automatically**—auto-discovers your Dyson's local MQTT IP and saves credentials with zero copy-pasting. Scan the **Dyson Smart Home Bridge** QR code in `http://localhost:8581` -> **Plugins**.
 3. **Whirlpool / Maytag Washer & Dryer (`http://localhost:48001/pair`):** Choose `Whirlpool`, `Maytag`, or `KitchenAid`, sign in once (encrypted with AES-256-GCM inside `plugin-persist/homebridge-whirlpool-laundry/`), and scan the **Whirlpool Laundry Bridge** QR code in `http://localhost:8581` -> **Plugins**.
 4. **Peloton Smart Bike (`http://localhost:48003/pair`):** Sign in with your Peloton email & password (or Bearer/Refresh token for SSO accounts; encrypted with AES-256-GCM inside `plugin-persist/homebridge-peloton-bike/`), then scan the **Peloton Smart Bike Bridge** QR code in `http://localhost:8581` -> **Plugins**.
    - *Pro Tip:* Create an Apple Home Automation (`Peloton Bike Active -> Detects Occupancy`) to turn on your **Dyson** fan automatically when a ride starts and turn it off after the 2-minute post-ride cooldown.
-5. **TELUS Live Cameras (`Garage`, `Backyard`, `Front Doorbell`):** Automatically attached inside your existing **TELUS Security Bridge**—no extra QR codes to scan! Live video streams on-demand in Apple Home with zero local storage used (see [cameras.md](cameras.md)).
+5. **TELUS Live Cameras (`Outdoor Cameras` & `Video Doorbell`):** Automatically attached inside your existing **TELUS Security Bridge**—no extra QR codes to scan! Live video streams on-demand in Apple Home with zero local storage used (see [cameras.md](cameras.md)).
 
 ---
 
@@ -179,7 +179,7 @@ python3 status.py
 - **Homebridge paired in Apple Home, but accessories aren't showing:** Make sure you scan each brand's **Child Bridge** QR code in `http://localhost:8581` -> **Plugins -> Bridge Settings (wrench icon)** rather than only the empty main bridge.
 - **Sync says `Sync key mismatch`:** Run the one-time `--pair "HBSYNC1-..."` command shown in the sync output so both computers share the same 256-bit key.
 - **Alarm.com login rejected (`No afg cookie`) on TELUS:** Create a dedicated secondary login (`Full Control`) in `https://www.alarm.com` -> **Users > Manage Logins > + Add a Login** rather than using a My TELUS SSO login; see [pair-qolsys.md](pair-qolsys.md).
-- **Front Doorbell (`ADC-VDB105`) live video:** SkyBell `VDB105` firmware blocks cloud WebRTC and local RTSP even on Alarm.com's own website (restricted to the mobile app). Doorbell chimes, motion alerts, and snapshot popups work automatically; for full 2-way HomeKit doorbell video at the front door, see [cameras.md](cameras.md).
+- **Video Doorbell (`ADC-VDB105`) live video:** SkyBell `VDB105` firmware blocks cloud WebRTC and local RTSP even on Alarm.com's own website (restricted to the mobile app). Doorbell chimes, motion alerts, and snapshot popups work automatically; for full 2-way HomeKit doorbell video, see [cameras.md](cameras.md).
 
 ---
 

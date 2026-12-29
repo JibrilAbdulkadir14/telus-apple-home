@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     network_mode: host
     environment:
-      TZ: ${TZ:-America/Edmonton}
+      TZ: ${TZ:-UTC}
       HOMEBRIDGE_CONFIG_UI_PORT: "8581"
       HOMEBRIDGE_INSECURE: "1"
       NODE_USE_SYSTEM_CA: "1"
@@ -28,7 +28,7 @@ services:
     restart: unless-stopped
     network_mode: host
     environment:
-      TZ: ${TZ:-America/Edmonton}
+      TZ: ${TZ:-UTC}
     volumes:
       - ./scrypted-data:/server/volume
     logging:

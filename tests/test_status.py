@@ -21,7 +21,7 @@ class StatusInspectorTests(unittest.TestCase):
             secret_pin = "987654"
             config = {
                 "bridge": {
-                    "name": "Homebridge F5BF",
+                    "name": "Homebridge A1B2",
                     "username": "0E:AA:BB:CC:DD:EE",
                     "port": 51826,
                     "pin": "031-45-154",
@@ -37,13 +37,13 @@ class StatusInspectorTests(unittest.TestCase):
                         "password": secret_password,
                         "mfaCookie": secret_mfa,
                         "pin": secret_pin,
-                        "_bridge": {"username": "0E:11:22:33:44:55", "port": 56521},
+                        "_bridge": {"username": "0E:11:22:33:44:55", "port": 53101},
                     },
                     {
                         "platform": "BraviaOSPlatform",
                         "name": "Sony Bravia TV",
                         "psk": secret_password,
-                        "_bridge": {"username": "0E:11:22:33:44:66", "port": 54821},
+                        "_bridge": {"username": "0E:11:22:33:44:66", "port": 53102},
                     },
                     {
                         "platform": "WhirlpoolLaundryPlatform",
@@ -66,7 +66,7 @@ class StatusInspectorTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (storage / "lan-sync-state.json").write_text(
-                json.dumps({"lastPeerIp": "192.168.1.69"}),
+                json.dumps({"lastPeerIp": "192.168.10.20"}),
                 encoding="utf-8",
             )
             wp_dir = storage / "plugin-persist" / "homebridge-whirlpool-laundry"
@@ -80,15 +80,15 @@ class StatusInspectorTests(unittest.TestCase):
             (acc_dir / "cachedAccessories.0E1122334455").write_text(
                 json.dumps(
                     [
-                        {"context": {"name": "Garage Camera", "model": "ADC-V723", "isDoorbell": False, "cameraType": "default"}},
-                        {"context": {"name": "Backyard Camera", "model": "ADC-V722W", "isDoorbell": False, "cameraType": "default"}},
-                        {"context": {"name": "Front Doorbell", "model": "ADC-VDB105", "isDoorbell": True, "cameraType": "default"}},
+                        {"context": {"name": "Outdoor Camera 1", "model": "ADC-V723", "isDoorbell": False, "cameraType": "default"}},
+                        {"context": {"name": "Outdoor Camera 2", "model": "ADC-V722W", "isDoorbell": False, "cameraType": "default"}},
+                        {"context": {"name": "Video Doorbell", "model": "ADC-VDB105", "isDoorbell": True, "cameraType": "default"}},
                     ]
                 ),
                 encoding="utf-8",
             )
 
-            open_ports = {8581, 51825, 51826, 56521, 48002}
+            open_ports = {8581, 51825, 51826, 53101, 48002}
             report = status.build_health_report(
                 storage,
                 probe_ports=True,
@@ -108,7 +108,7 @@ class StatusInspectorTests(unittest.TestCase):
             self.assertIn("#A1B2C3D4", rendered)
 
             self.assertTrue(report.config_present)
-            self.assertEqual(report.bridge_name, "Homebridge F5BF")
+            self.assertEqual(report.bridge_name, "Homebridge A1B2")
             self.assertEqual(report.advertiser, "ciao")
             self.assertEqual(report.bound_adapters, ["Wi-Fi"])
             self.assertTrue(report.ui_listening)
@@ -127,7 +127,7 @@ class StatusInspectorTests(unittest.TestCase):
             self.assertIn("ADC-VDB105", rendered)
             self.assertEqual(len(report.endpoints), 5)
             self.assertTrue(report.endpoints[1].is_child_bridge)
-            self.assertEqual(report.endpoints[1].port, 56521)
+            self.assertEqual(report.endpoints[1].port, 53101)
             self.assertTrue(report.endpoints[1].listening)
             self.assertFalse(report.endpoints[2].listening)
 
@@ -137,7 +137,7 @@ class StatusInspectorTests(unittest.TestCase):
             (storage / "macbook-valve.json").write_text(
                 json.dumps(
                     {
-                        "lastKnownMacIp": "192.168.1.69",
+                        "lastKnownMacIp": "192.168.10.20",
                         "lastSeenAt": "2026-12-22T18:00:00.000Z",
                     }
                 ),
@@ -145,17 +145,17 @@ class StatusInspectorTests(unittest.TestCase):
             )
             (storage / "valve.log").write_text(
                 "[2026-12-22T17:00:00.000Z] [MacBook-First-Valve] Starting Windows Secondary Homebridge (MacBook Pro offline at startup)...\n"
-                "[2026-12-22T18:00:01.000Z] [MacBook-First-Valve] Entered STANDBY mode - MacBook Pro (192.168.1.69) is Primary.\n",
+                "[2026-12-22T18:00:01.000Z] [MacBook-First-Valve] Entered STANDBY mode - MacBook Pro (192.168.10.20) is Primary.\n",
                 encoding="utf-8",
             )
 
             valve = status.inspect_valve(storage)
             self.assertTrue(valve.configured)
             self.assertEqual(valve.mode, "STANDBY")
-            self.assertEqual(valve.last_known_mac_ip, "192.168.1.69")
+            self.assertEqual(valve.last_known_mac_ip, "192.168.10.20")
 
             (storage / "valve.log").write_text(
-                "[2026-12-22T18:00:01.000Z] [MacBook-First-Valve] Entered STANDBY mode - MacBook Pro (192.168.1.69) is Primary.\n"
+                "[2026-12-22T18:00:01.000Z] [MacBook-First-Valve] Entered STANDBY mode - MacBook Pro (192.168.10.20) is Primary.\n"
                 "[2026-12-22T19:00:00.000Z] [MacBook-First-Valve] Starting Windows Secondary Homebridge (MacBook Pro asleep/offline for 3 checks)...\n",
                 encoding="utf-8",
             )

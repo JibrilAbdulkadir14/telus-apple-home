@@ -158,27 +158,24 @@ async function main(){
   if(args.length===1 && args[0]==='--clean')return clean()
   assert(args.every(a=>['--phone','--audio'].includes(a)),'Use --clean alone or --phone and/or --audio')
   const {tvs}=readConfig()
-  let family=-1,source
+  let primaryIdx=-1,source
   if(!args.includes('--audio')){
-    const matches=tvs.filter(t=>/family[ _-]*room/i.test(t.name))
-    assert(matches.length===1,'Expected one Family Room TV. Use --audio for volume only.')
-    family=tvs.indexOf(matches[0])
-    const call=sony(tvs[family])
-    const info=await call('system','getSystemInformation')
-    assert(/^(?:XBR-75X800H)$/i.test(info?.model),'Expected Family Room XBR-75X800H. Check Sony settings.')
+    primaryIdx=0
+    const call=sony(tvs[primaryIdx])
+    await call('system','getSystemInformation')
     const current=await call('avContent','getPlayingContentInfo')
-    assert(hdmi.test(current?.uri),'Switch to the TELUS HDMI input first or use --audio')
+    assert(hdmi.test(current?.uri),'Switch to an active HDMI input first or use --audio')
     source=current.uri
     const rl=require('node:readline/promises').createInterface({input:process.stdin,output:process.stdout})
     try {
-      const reply=await rl.question('Is live TELUS TV showing on the Family Room 75-inch TV on HDMI '+source.slice(-1)+'? Type YES: ')
+      const reply=await rl.question('Confirm active receiver/cable input on "'+tvs[primaryIdx].name+'" (HDMI '+source.slice(-1)+')? Type YES: ')
       assert(reply.trim()==='YES','Stopped without changes')
     }finally{rl.close()}
   }
   let host='127.0.0.1'
   if(args.includes('--phone')){
     const socket=require('node:dgram').createSocket('udp4')
-    const ip=tvs[family<0?0:family].ip
+    const ip=tvs[primaryIdx<0?0:primaryIdx].ip
     assert(privateIP(ip),'Check Sony IP')
     try{
       await new Promise((ok,fail)=>{socket.once('error',fail);socket.connect(80,ip,ok)})
@@ -186,7 +183,7 @@ async function main(){
       assert(privateIP(host),'Expected home LAN')
     }finally{socket.close()}
   }
-  remote(tvs,family,source,host)
+  remote(tvs,primaryIdx,source,host)
 }
 module.exports={clean,action,remote,sony}
 if(require.main===module)main().catch(e=>{console.error(e.code==='ERR_ASSERTION'?e.message:'Could not read settings or reach Sony. Check TV power, pairing and Wi-Fi.');process.exitCode=1})
