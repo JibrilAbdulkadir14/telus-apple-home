@@ -34,9 +34,25 @@ Clone or download a reviewed revision, inspect the scripts, and run only the loc
 
 ---
 
-## Full Setup — MacBook Primary + Windows Standby + Optional 24/7 NAS
+## Full Setup — One-Command Master Installer (`setup_all.py`)
 
-### 1. Start on macOS (MacBook Pro / Mac — Primary, Zero Manual Downloads)
+### Recommended: Install & Configure Everything in 1 Command (macOS, Windows, or Linux/NAS)
+
+Clone this repository and run [setup_all.py](setup_all.py)—it automatically detects **macOS**, **Windows**, or **Linux/NAS Docker** and sets up **every single integration in one shot** (Node.js 24 LTS, Homebridge, TELUS Security, Live Outdoor Cameras via `werift` + `FFmpeg`, Sony Bravia TVs + individual Remote Function & Mute tiles, Dyson, Whirlpool Washer & Dryer, Peloton Smart Bike, Encrypted Bidirectional Sync, Standby Valve, `127.0.0.1` security hardening, and reboot auto-start):
+
+```sh
+git clone https://github.com/JibrilAbdulkadir14/telus-apple-home.git
+cd telus-apple-home
+python3 setup_all.py
+```
+
+*(On Windows PowerShell where Python is `python`: run `python .\setup_all.py`. Setting up a 2nd computer or 24/7 NAS? Pass `--pair-sync "HBSYNC1-..."` on the same command to pull all paired devices and encrypted vaults automatically: `python3 setup_all.py --pair-sync "HBSYNC1-..."`.)*
+
+---
+
+### Or Run the OS-Specific Scripts Directly
+
+#### 1. Start on macOS (MacBook Pro / Mac — Primary, Zero Manual Downloads)
 
 Open **Terminal** (`Cmd + Space` -> type `Terminal` -> press Enter) and run:
 
@@ -52,7 +68,7 @@ What [start-mac.command](start-mac.command) does automatically:
 
 ---
 
-### 2. Start on Windows (Secondary Standby Failover — Auto-Starts on Boot)
+#### 2. Start on Windows (Secondary Standby Failover — Auto-Starts on Boot)
 
 Open **PowerShell** on a Windows 10/11 PC connected to home Wi-Fi/Ethernet and run:
 
@@ -169,6 +185,7 @@ python3 status.py
 
 ## Repository Files & Validation
 
+- [setup_all.py](setup_all.py) & [tests/test_setup_all.py](tests/test_setup_all.py) — Cross-platform 1-command master Python installer (`macOS`, `Windows`, and `Linux/NAS Docker`) that installs and enables every plugin, camera stream, Sony TV button, and optional `HBSYNC1` sync in one run
 - [start-mac.command](start-mac.command) — 1-command automatic setup & auto-start launcher for macOS (MacBook Pro / Mac)
 - [start-windows.ps1](start-windows.ps1) & [start-windows.cmd](start-windows.cmd) — 1-command automatic setup, native mDNS & Standby Valve launcher for Windows
 - [docker-compose.yml](docker-compose.yml) & [nas-startup.sh](nas-startup.sh) — Turnkey 24/7 Always-On NAS Docker stack with automatic plugin/patch bootstrap & optional Scrypted profile
