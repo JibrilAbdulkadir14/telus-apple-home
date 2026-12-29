@@ -1003,10 +1003,11 @@ test('Peloton Smart Bike plugin authenticates Auth0 PKCE, refreshes tokens, pars
   }
 });
 
-test('TELUS native Janus WebRTC & snapshot CameraStreamingDelegate builds loopback SDP, caches snapshots, and prepares SRTP sessions', async () => {
+test('TELUS native Janus WebRTC & snapshot CameraStreamingDelegate builds loopback SDP, handles ADC-V722W proxy/multi-PT offers, and prepares SRTP sessions', async () => {
   const {
     AdcCameraStreamingDelegate,
     buildLocalRtpSdpFromOffer,
+    extractNegotiatedH264Pt,
     parseIceServersConfig,
     parseLiveVideoSourceAttributes
   } = require('./plugins/telus-camera-stream/adc-camera-streamer.cjs');
@@ -1025,12 +1026,31 @@ test('TELUS native Janus WebRTC & snapshot CameraStreamingDelegate builds loopba
   assert.equal(parsedSource.streamId, 42);
   assert.equal(parsedSource.iceServers[0].username, 'u');
   assert.deepEqual(parseIceServersConfig('not-json'), [{ urls: 'stun:stun.l.google.com:19302' }]);
+  assert.deepEqual(parseIceServersConfig([['turn:turn2.example.com:3478', 'tu', 'tp']]), [
+    { urls: 'turn:turn2.example.com:3478', username: 'tu', credential: 'tp' }
+  ]);
 
+  // Older ADC-V722W returning wss:// betaPlayerProxyUrl/proxyUrl must NOT put wss:// into directUrl (which crashes ffmpeg -i)
+  const v722Proxy = parseLiveVideoSourceAttributes({
+    data: {
+      attributes: {
+        betaPlayerProxyUrl: 'wss://video-proxy.example.com/live/stream1',
+        streamUsage: 'LiveViewWebRtsp'
+      }
+    }
+  });
+  assert.equal(v722Proxy.isJanus, false);
+  assert.equal(v722Proxy.wsProxyUrl, 'wss://video-proxy.example.com/live/stream1');
+  assert.equal(v722Proxy.directUrl, '');
+
+  // Multi-payload H.264 SDP offer (ADC-V722W cloud relay) must emit only ONE clean H.264 PT without orphan rtpmap/fmtp lines
   const sampleOffer = [
     'v=0',
     'm=audio 9 UDP/TLS/RTP/SAVPF 111',
     'a=rtpmap:111 opus/48000/2',
-    'm=video 9 UDP/TLS/RTP/SAVPF 102',
+    'm=video 9 UDP/TLS/RTP/SAVPF 96 102',
+    'a=rtpmap:96 H264/90000',
+    'a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=64001f',
     'a=rtpmap:102 H264/90000',
     'a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;sprop-parameter-sets=Z0LAH9kA,aMljiA=='
   ].join('\r\n');
@@ -1039,7 +1059,10 @@ test('TELUS native Janus WebRTC & snapshot CameraStreamingDelegate builds loopba
   assert.ok(localSdp.sdpText.includes('c=IN IP4 127.0.0.1'));
   assert.ok(localSdp.sdpText.includes('m=video 50123 RTP/AVP 102'));
   assert.ok(localSdp.sdpText.includes('sprop-parameter-sets=Z0LAH9kA,aMljiA=='));
+  assert.ok(!localSdp.sdpText.includes('a=rtpmap:96'));
+  assert.ok(!localSdp.sdpText.includes('a=fmtp:96'));
   assert.ok(!localSdp.sdpText.includes('opus'));
+  assert.equal(extractNegotiatedH264Pt('v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n'), 96);
 
   let createdControllerOpts = null;
   const fakeHap = {
@@ -1054,18 +1077,28 @@ test('TELUS native Janus WebRTC & snapshot CameraStreamingDelegate builds loopba
     }
   };
 
+  // Verify _queryAlarmComLiveSource prefers ?isJanus=true / liveVideoSources Janus response over non-Janus proxyUrl
   const delegate = new AdcCameraStreamingDelegate({
-    accessory: { UUID: 'cam-uuid-1', context: { accID: '100-200', name: 'Garage Camera', model: 'ADC-V723' } },
+    accessory: { UUID: 'cam-uuid-1', context: { accID: '100-200', name: 'Backyard Camera', model: 'ADC-V722W' } },
     ctx: {
       api: { hap: fakeHap },
       log: { info() {}, warn() {}, debug() {} },
-      loginSession: async () => ({ cookie: 'c', ajaxKey: 'k' })
+      loginSession: async () => ({ cookie: 'adc=1', ajaxKey: 'k' })
     },
     adcApi: {
       getCameraSnapshotUrl: async () => null,
-      authenticatedGet: async () => ({})
+      authenticatedGet: async (url) => {
+        if (url.includes('?isJanus=true')) {
+          return { data: { attributes: { janusGatewayUrl: 'wss://adcwebrtcproxy.example.com/janus', janusToken: 'tok-v722' } } };
+        }
+        return { data: { attributes: { proxyUrl: 'wss://legacy-proxy.example.com/v722' } } };
+      }
     }
   });
+
+  const bestSource = await delegate._queryAlarmComLiveSource('100-200');
+  assert.equal(bestSource.isJanus, true);
+  assert.equal(bestSource.janusToken, 'tok-v722');
 
   delegate.createController();
   assert.ok(createdControllerOpts);

@@ -217,6 +217,7 @@ class CameraHandler extends BaseHandler_1.BaseHandler {
             motionDetected: false,
             motionActiveUntil: 0,
             isDoorbell: isDoorbell,
+            isNotCommunicating: Boolean(camera.attributes.isNotCommunicating),
             cameraType: 'default'
         };
         if (!ignoredDevices.includes(id)) {
@@ -284,6 +285,12 @@ class CameraHandler extends BaseHandler_1.BaseHandler {
         this.setup(accessory);
     }
     stat(accessory, camera) {
+        const wasOffline = Boolean(accessory.context.isNotCommunicating);
+        const nowOffline = Boolean(camera?.attributes?.isNotCommunicating);
+        accessory.context.isNotCommunicating = nowOffline;
+        if (nowOffline && !wasOffline) {
+            this.ctx.log?.warn?.(\`[TELUS Camera] "\${accessory.context.name}" (\${accessory.context.model}) is currently offline / not communicating with TELUS.\`);
+        }
         this.reconcileDoorbell(accessory, camera);
         this._attachCameraStreamController(accessory);
         const { api, log } = this.ctx;
