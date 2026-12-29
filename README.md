@@ -135,6 +135,18 @@ Once paired with the same 256-bit `HBSYNC1-...` token (one-time setup), **any de
 
 ---
 
+## Sharing Apple Home with Family & Friends (Apple Home Hub Requirement)
+
+On Apple's upgraded HomeKit architecture, **inviting family members or friends** to control your home in the Apple Home app (`Home -> ... -> Home Settings -> Invite People`), accessing your devices remotely on cellular/5G away from home Wi-Fi, and running Apple Home automations (such as Peloton -> Dyson fan triggers) require **one Apple Home Hub** plugged in at home:
+
+- **HomePod mini 2** *(or HomePod mini)*
+- **HomePod** *(full-size)*
+- **Apple HomeView** *(Apple smart home display)*
+
+Once **any one of those 3 devices** is signed into your Apple ID on home Wi-Fi, Apple automatically registers it as your Home Hub—unlocking multi-user family/guest sharing, remote control from anywhere in the world, smart automations, and Doorbell chime/announcement support across the house with zero extra Homebridge configuration required.
+
+---
+
 ## Checking Health & Status (`status.py`)
 
 Run the read-only **Python** status inspector anytime to verify configured Child Bridges, live camera hardware (`ADC-V723`, `ADC-V722W`, `ADC-VDB105`), Whirlpool & Peloton encrypted vaults, MacBook-First Standby Valve mode, and LAN Sync health (without ever reading or printing passwords, tokens, or 2FA cookies):
