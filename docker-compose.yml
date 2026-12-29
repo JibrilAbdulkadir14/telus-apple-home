@@ -11,6 +11,7 @@ services:
     volumes:
       - ./homebridge-data:/homebridge
       - ./plugins/homebridge-whirlpool-laundry:/homebridge/node_modules/homebridge-whirlpool-laundry:ro
+      - ./plugins/homebridge-peloton-bike:/homebridge/node_modules/homebridge-peloton-bike:ro
     logging:
       driver: json-file
       options:

@@ -96,6 +96,13 @@ if [[ -d "$SCRIPT_DIR/plugins/homebridge-whirlpool-laundry" ]]; then
   sudo chmod -R a+rX "$NPM_GLOBAL_MODULES/homebridge-whirlpool-laundry"
 fi
 
+if [[ -d "$SCRIPT_DIR/plugins/homebridge-peloton-bike" ]]; then
+  echo "-> Installing Peloton Smart Bike Homebridge plugin (isolated Child Bridge)..."
+  sudo rm -rf "$NPM_GLOBAL_MODULES/homebridge-peloton-bike"
+  sudo cp -R "$SCRIPT_DIR/plugins/homebridge-peloton-bike" "$NPM_GLOBAL_MODULES/homebridge-peloton-bike"
+  sudo chmod -R a+rX "$NPM_GLOBAL_MODULES/homebridge-peloton-bike"
+fi
+
 if [[ -f "$SCRIPT_DIR/plugins/dyson-pair-ui/credentials-generator-website.js" && -d "$NPM_GLOBAL_MODULES/homebridge-dyson-pure-cool/src" ]]; then
   echo "-> Upgrading Dyson pairing UI (http://localhost:48000/pair) to match Sony TV pairing & locking to localhost..."
   sudo cp "$SCRIPT_DIR/plugins/dyson-pair-ui/credentials-generator-website.js" "$NPM_GLOBAL_MODULES/homebridge-dyson-pure-cool/src/credentials-generator-website.js"
@@ -570,6 +577,26 @@ function lookupMac(ip) {
   };
   if (wIdx >= 0) cfg.platforms[wIdx] = whirlpoolBlock; else cfg.platforms.push(whirlpoolBlock);
 
+  // Merge Peloton Smart Bike in isolated Child Bridge (never modifies Alarmdotcom).
+  let pIdx = cfg.platforms.findIndex(p => p && p.platform === "PelotonBikePlatform");
+  const prevP = pIdx >= 0 ? cfg.platforms[pIdx] : null;
+  const pelotonBlock = {
+    name: prevP?.name || "Peloton Bike",
+    platform: "PelotonBikePlatform",
+    pairingPort: prevP?.pairingPort || 48003,
+    pollInterval: prevP?.pollInterval || 45000,
+    cooldownMinutes: prevP?.cooldownMinutes ?? 2,
+    cyclingOnly: Boolean(prevP?.cyclingOnly),
+    enableWorkoutCompleteAlert: prevP?.enableWorkoutCompleteAlert !== false,
+    ...(prevP || {}),
+    _bridge: prevP?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: "Peloton Smart Bike Bridge"
+    }
+  };
+  if (pIdx >= 0) cfg.platforms[pIdx] = pelotonBlock; else cfg.platforms.push(pelotonBlock);
+
   fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + "\n", { mode: 0o600 });
 
   const sFile = process.env.STARTUP_OPTS_FILE;
@@ -673,4 +700,5 @@ echo "  - TELUS Security: Child Bridge QR in Homebridge UI -> Plugins -> TELUS S
 echo "  - Sony Bravia TVs: Pair PIN & discover more TVs at http://localhost:8999/pair"
 echo "  - Dyson Smart Home: Guided 2FA & auto-IP pairing at http://localhost:48000/pair"
 echo "  - Whirlpool Washer & Dryer: Guided account pairing at http://localhost:48001/pair"
+echo "  - Peloton Smart Bike: Guided account/token pairing at http://localhost:48003/pair"
 echo "  - MacBook <-> Windows Encrypted Sync: http://localhost:48002/pair  (or run: bash ./sync-homebridge.command)"

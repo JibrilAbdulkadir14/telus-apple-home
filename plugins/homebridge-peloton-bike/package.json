@@ -1,0 +1,20 @@
+{
+  "name": "homebridge-peloton-bike",
+  "displayName": "Peloton Smart Bike",
+  "version": "1.0.0",
+  "description": "Homebridge Child Bridge plugin for Peloton Bike and fitness workouts with AES-256-GCM credential vault and a localhost-only pairing portal.",
+  "license": "MIT",
+  "main": "index.js",
+  "keywords": [
+    "homebridge-plugin",
+    "peloton",
+    "bike",
+    "fitness",
+    "cycling",
+    "homekit"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "homebridge": "^1.6.0 || ^2.0.0-beta.0 || ^2.0.0"
+  }
+}

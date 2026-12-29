@@ -170,6 +170,7 @@ function callPortal(method, urlPath, bodyObj) {
   }
   console.log(`  Dyson Smart Home  : ${st.dysonCount} device(s) configured`);
   console.log(`  Whirlpool Laundry : ${st.whirlpoolPaired ? "PAIRED (AES-256-GCM Vault)" : "Ready to pair at http://localhost:48001/pair"}`);
+  console.log(`  Peloton Bike      : ${st.pelotonPaired ? "PAIRED (AES-256-GCM Vault)" : "Ready to pair at http://localhost:48003/pair"}`);
   for (const tv of (st.sonyTvs || [])) {
     const flags = [tv.functionsAccessory ? "Functions ON" : "Functions off", tv.muteSwitch ? "Mute ON" : "Mute off"].join(", ");
     console.log(`  Sony Bravia TV    : ${tv.name} (${tv.ip}) [${flags}]`);

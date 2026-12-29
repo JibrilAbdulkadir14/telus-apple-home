@@ -301,6 +301,11 @@ test('mergeSmartHomePlatforms isolates Sony TVs and Dyson in separate Child Brid
   assert.equal(whirlpool1.brand, 'whirlpool');
   assert.equal(whirlpool1.region, 'US');
 
+  const peloton1 = merged1.platforms.find(p => p.platform === 'PelotonBikePlatform');
+  assert.equal(peloton1._bridge.name, 'Peloton Smart Bike Bridge');
+  assert.equal(peloton1.pairingPort, 48003);
+  assert.equal(peloton1.cooldownMinutes, 2);
+
   // Second run when a 2nd Sony TV is powered on merges cleanly with unique serverPort 8998 and keeps Child Bridge IDs.
   const merged2 = mergeSmartHomePlatforms(merged1, {
     discoveredSonyTvs: [
@@ -880,6 +885,121 @@ test('Encrypted Bidirectional LAN Sync syncs Dyson, Whirlpool vault, Sony Functi
     if (macNode) await macNode.stop();
     await rm(macDir, { recursive: true, force: true });
     await rm(winDir, { recursive: true, force: true });
+  }
+});
+
+test('Peloton Smart Bike plugin authenticates Auth0 PKCE, refreshes tokens, parses live rides, and enforces localhost security', async () => {
+  const {
+    EncryptedVault,
+    PelotonClient,
+    parsePelotonWorkouts
+  } = require('./plugins/homebridge-peloton-bike/lib/peloton-client.js');
+  const {
+    isLoopbackAddress,
+    isLoopbackHostHeader,
+    isAllowedOrigin
+  } = require('./plugins/homebridge-peloton-bike/index.js');
+
+  assert.equal(isLoopbackAddress('127.0.0.1'), true);
+  assert.equal(isLoopbackAddress('192.168.1.55'), false);
+  assert.equal(isLoopbackHostHeader('localhost:48003', 48003), true);
+  assert.equal(isLoopbackHostHeader('attacker.example:48003', 48003), false);
+  assert.equal(isAllowedOrigin('http://localhost:48003', 48003), true);
+  assert.equal(isAllowedOrigin('https://attacker.example', 48003), false);
+
+  const nowSec = 1_800_000_000;
+  const activeRide = parsePelotonWorkouts({
+    data: [{
+      id: 'wk-live-1',
+      status: 'IN_PROGRESS',
+      fitness_discipline: 'cycling',
+      start_time: nowSec - 600,
+      total_work: 185400,
+      ride: { title: '30 min Pop Ride', instructor: { name: 'Cody Rigsby' } }
+    }]
+  }, { cyclingOnly: true, nowSec });
+  assert.equal(activeRide.isRunning, true);
+  assert.equal(activeRide.title, '30 min Pop Ride');
+  assert.equal(activeRide.instructor, 'Cody Rigsby');
+  assert.equal(activeRide.totalOutputKj, 185);
+
+  const staleRide = parsePelotonWorkouts({
+    data: [{ id: 'wk-stale', status: 'IN_PROGRESS', fitness_discipline: 'cycling', start_time: nowSec - 8 * 3600 }]
+  }, { cyclingOnly: true, nowSec });
+  assert.equal(staleRide.isRunning, false);
+
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'peloton-vault-test-'));
+  try {
+    const vault = new EncryptedVault(tmpDir);
+    vault.save({ accessToken: 'secret-access-jwt', refreshToken: 'secret-refresh-tok', userId: 'u-123' });
+    const cipherText = await readFile(path.join(tmpDir, 'session.enc.json'), 'utf8');
+    assert.ok(!cipherText.includes('secret-access-jwt'));
+    assert.ok(!cipherText.includes('secret-refresh-tok'));
+    assert.equal(vault.load().userId, 'u-123');
+    vault.clear();
+
+    const mockFetch = async (urlStr) => {
+      if (urlStr.startsWith('https://auth.onepeloton.com/authorize')) {
+        return new Response('', {
+          status: 302,
+          headers: {
+            location: 'https://auth.onepeloton.com/login?state=srv-state-1',
+            'set-cookie': '_csrf=csrf-tok-1; Path=/; Secure; HttpOnly'
+          }
+        });
+      }
+      if (urlStr === 'https://auth.onepeloton.com/login?state=srv-state-1') {
+        return new Response('<html>login</html>', { status: 200 });
+      }
+      if (urlStr === 'https://auth.onepeloton.com/usernamepassword/login') {
+        return new Response(
+          '<form method="POST" action="https://auth.onepeloton.com/login/callback"><input type="hidden" name="wa" value="wsignin1.0"/><input type="hidden" name="wctx" value="ctx-1"/></form>',
+          { status: 200 }
+        );
+      }
+      if (urlStr === 'https://auth.onepeloton.com/login/callback') {
+        return new Response('', {
+          status: 302,
+          headers: { location: 'https://members.onepeloton.com/callback?code=auth-code-xyz' }
+        });
+      }
+      if (urlStr === 'https://auth.onepeloton.com/oauth/token') {
+        return new Response(JSON.stringify({
+          access_token: 'pkce-access-123',
+          refresh_token: 'pkce-refresh-456',
+          expires_in: 172800
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (urlStr === 'https://api.onepeloton.com/api/me') {
+        return new Response(JSON.stringify({
+          id: 'rider-001',
+          username: 'TestPelotonRider',
+          total_workouts: 142
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (urlStr.includes('/api/user/rider-001/workouts')) {
+        return new Response(JSON.stringify({
+          data: [{
+            id: 'wk-99',
+            status: 'IN_PROGRESS',
+            fitness_discipline: 'cycling',
+            start_time: Math.floor(Date.now() / 1000) - 120,
+            total_work: 92000,
+            ride: { title: '20 min Climb Ride', instructor: { name: 'Emma Lovewell' } }
+          }]
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      throw new Error(`Unexpected URL: ${urlStr}`);
+    };
+
+    const client = new PelotonClient({ persistDir: tmpDir, fetchFn: mockFetch });
+    const res = await client.loginWithPassword('rider@example.com', 'example-pass');
+    assert.equal(res.profile.username, 'TestPelotonRider');
+    assert.equal(res.state.isRunning, true);
+    assert.equal(res.state.title, '20 min Climb Ride');
+    assert.equal(client.hasCredentials(), true);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
   }
 });
 

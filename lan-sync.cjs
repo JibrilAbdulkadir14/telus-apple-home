@@ -278,7 +278,8 @@ function getPlatformKey(p) {
     'BraviaPlatform',
     'BraviaOSPlatform',
     'DysonPureCoolPlatform',
-    'WhirlpoolLaundryPlatform'
+    'WhirlpoolLaundryPlatform',
+    'PelotonBikePlatform'
   ]);
   if (singletons.has(plat)) return `plat:${plat}`;
   return `plat:${plat}:${String(p.name || '').trim().toLowerCase()}`;
@@ -925,7 +926,7 @@ class LanSyncNode {
         size: buf.length,
         pairedCount,
         configVersion,
-        savedAtMs: relPath === 'plugin-persist/homebridge-whirlpool-laundry/session.enc.json'
+        savedAtMs: /^plugin-persist\/homebridge-(?:whirlpool-laundry|peloton-bike)\/session\.enc\.json$/.test(relPath)
           ? parseWhirlpoolSessionSavedAt(buf)
           : 0,
         dataB64: buf.toString('base64')
@@ -1177,45 +1178,47 @@ class LanSyncNode {
       }
     }
 
-    // 2. Atomic Whirlpool encrypted vault pair check (vault.key + session.enc.json MUST always travel together!)
-    const wpKeyRel = 'plugin-persist/homebridge-whirlpool-laundry/vault.key';
-    const wpSessRel = 'plugin-persist/homebridge-whirlpool-laundry/session.enc.json';
+    // 2. Atomic encrypted vault pair check (vault.key + session.enc.json MUST always travel together!)
     const remoteFiles = remoteSnap.files && typeof remoteSnap.files === 'object' ? remoteSnap.files : {};
     const handledPaths = new Set(['config.json']);
 
-    if (remoteFiles[wpKeyRel] && remoteFiles[wpSessRel]) {
-      handledPaths.add(wpKeyRel);
-      handledPaths.add(wpSessRel);
-      const lSess = localSnap.files[wpSessRel];
-      const rSess = remoteFiles[wpSessRel];
-      const remoteVaultWins = !lSess || !localSnap.files[wpKeyRel] ||
-        (Number(rSess.savedAtMs) > Number(lSess.savedAtMs)) ||
-        (!rSess.savedAtMs && Number(rSess.updatedAt) > Number(lSess.updatedAt));
+    for (const vaultPlugin of ['homebridge-whirlpool-laundry', 'homebridge-peloton-bike']) {
+      const vKeyRel = `plugin-persist/${vaultPlugin}/vault.key`;
+      const vSessRel = `plugin-persist/${vaultPlugin}/session.enc.json`;
+      if (remoteFiles[vKeyRel] && remoteFiles[vSessRel]) {
+        handledPaths.add(vKeyRel);
+        handledPaths.add(vSessRel);
+        const lSess = localSnap.files[vSessRel];
+        const rSess = remoteFiles[vSessRel];
+        const remoteVaultWins = !lSess || !localSnap.files[vKeyRel] ||
+          (Number(rSess.savedAtMs) > Number(lSess.savedAtMs)) ||
+          (!rSess.savedAtMs && Number(rSess.updatedAt) > Number(lSess.updatedAt));
 
-      if (remoteVaultWins && (rSess.sha256 !== lSess?.sha256 || remoteFiles[wpKeyRel].sha256 !== localSnap.files[wpKeyRel]?.sha256)) {
-        for (const rel of [wpKeyRel, wpSessRel]) {
-          const rf = remoteFiles[rel];
-          const buf = Buffer.from(String(rf.dataB64 || ''), 'base64');
-          if (buf.length > MAX_FILE_BYTES || sha256Hex(buf) !== rf.sha256) continue;
-          if (rel.endsWith('.json')) JSON.parse(buf.toString('utf8'));
+        if (remoteVaultWins && (rSess.sha256 !== lSess?.sha256 || remoteFiles[vKeyRel].sha256 !== localSnap.files[vKeyRel]?.sha256)) {
+          for (const rel of [vKeyRel, vSessRel]) {
+            const rf = remoteFiles[rel];
+            const buf = Buffer.from(String(rf.dataB64 || ''), 'base64');
+            if (buf.length > MAX_FILE_BYTES || sha256Hex(buf) !== rf.sha256) continue;
+            if (rel.endsWith('.json')) JSON.parse(buf.toString('utf8'));
+            const dest = path.join(this.storageDir, ...rel.split('/'));
+            atomicWriteBuffer(dest, buf, 0o600);
+            state.files[rel] = { sha256: rf.sha256, updatedAt: Math.max(Date.now(), Number(rf.updatedAt) || 0), deleted: false };
+            appliedPaths.push(rel);
+          }
+        }
+      } else if (
+        remoteSnap.meta?.files?.[vSessRel]?.deleted &&
+        localSnap.files[vSessRel] &&
+        Number(remoteSnap.meta.files[vSessRel].updatedAt) > Number(localSnap.files[vSessRel].updatedAt)
+      ) {
+        handledPaths.add(vKeyRel);
+        handledPaths.add(vSessRel);
+        for (const rel of [vKeyRel, vSessRel]) {
           const dest = path.join(this.storageDir, ...rel.split('/'));
-          atomicWriteBuffer(dest, buf, 0o600);
-          state.files[rel] = { sha256: rf.sha256, updatedAt: Math.max(Date.now(), Number(rf.updatedAt) || 0), deleted: false };
+          try { if (fs.existsSync(dest) && !fs.lstatSync(dest).isSymbolicLink()) fs.unlinkSync(dest); } catch {}
+          state.files[rel] = { sha256: '', updatedAt: Date.now(), deleted: true };
           appliedPaths.push(rel);
         }
-      }
-    } else if (
-      remoteSnap.meta?.files?.[wpSessRel]?.deleted &&
-      localSnap.files[wpSessRel] &&
-      Number(remoteSnap.meta.files[wpSessRel].updatedAt) > Number(localSnap.files[wpSessRel].updatedAt)
-    ) {
-      handledPaths.add(wpKeyRel);
-      handledPaths.add(wpSessRel);
-      for (const rel of [wpKeyRel, wpSessRel]) {
-        const dest = path.join(this.storageDir, ...rel.split('/'));
-        try { if (fs.existsSync(dest) && !fs.lstatSync(dest).isSymbolicLink()) fs.unlinkSync(dest); } catch {}
-        state.files[rel] = { sha256: '', updatedAt: Date.now(), deleted: true };
-        appliedPaths.push(rel);
       }
     }
 
@@ -1731,6 +1734,8 @@ class LanSyncNode {
     const bravia = platforms.find(p => p?.platform === 'BraviaPlatform' || p?.platform === 'BraviaOSPlatform');
     const whirlpool = platforms.find(p => p?.platform === 'WhirlpoolLaundryPlatform');
     const wpVaultExists = fs.existsSync(path.join(this.storageDir, 'plugin-persist', 'homebridge-whirlpool-laundry', 'session.enc.json'));
+    const peloton = platforms.find(p => p?.platform === 'PelotonBikePlatform');
+    const pelotonVaultExists = fs.existsSync(path.join(this.storageDir, 'plugin-persist', 'homebridge-peloton-bike', 'session.enc.json'));
 
     return {
       role: this.role,
@@ -1758,7 +1763,9 @@ class LanSyncNode {
           }))
         : [],
       whirlpoolConfigured: Boolean(whirlpool),
-      whirlpoolPaired: wpVaultExists
+      whirlpoolPaired: wpVaultExists,
+      pelotonConfigured: Boolean(peloton),
+      pelotonPaired: pelotonVaultExists
     };
   }
 
@@ -2015,6 +2022,7 @@ function renderPortalHtml(role, fingerprint) {
         ['Last Sync', ls.lastSyncAt ? (ls.lastStatus + ' (' + (ls.lastPeerIp || '') + ')') : 'Waiting for peer'],
         ['Dyson Devices', s.dysonCount + ' paired'],
         ['Whirlpool Laundry', s.whirlpoolPaired ? 'Paired (Encrypted Vault)' : (s.whirlpoolConfigured ? 'Ready to pair (:48001)' : 'Not configured')],
+        ['Peloton Bike', s.pelotonPaired ? 'Paired (Encrypted Vault)' : (s.pelotonConfigured ? 'Ready to pair (:48003)' : 'Not configured')],
         ['Sony Bravia TVs', tvs]
       ].map(([k, v]) => '<div class="tile"><small style="color:#9aa4ba">' + k + '</small><b>' + v + '</b></div>').join('');
     }

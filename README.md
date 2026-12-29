@@ -120,6 +120,7 @@ After running on your Primary machine, open **Apple Home → `+` → Add Accesso
 | **Sony Bravia TVs (Multi-TV)** | Power, Volume, HDMI Inputs, Apps (`Netflix`, `YouTube`, `Prime Video`, `Disney+`, `Apple TV`), iOS Control Center Remote | Auto-discovered on Wi-Fi via `homebridge-bravia-enhanced` in its own isolated **Sony Bravia TV Bridge** (localhost-only pairing at `http://localhost:8999/pair`) |
 | **Dyson Smart Home** | Air Purifiers, Fans, Heaters & Humidifiers (`Pure Cool`, `Hot+Cool`, `Humidify+Cool`, `Big+Quiet`), Air Quality & Humidity | `homebridge-dyson-pure-cool` in its own isolated **Dyson Smart Home Bridge** (1-click OTP + auto-IP pairing at `http://localhost:48000/pair`) |
 | **Whirlpool / Maytag Laundry** | Smart Washers & Dryers (Active/Idle tile with live cycle countdown timer, Door Open/Closed sensor, Cycle Complete iPhone/Watch alert, Dryer Drum Light) | Bundled `homebridge-whirlpool-laundry` (supports both 6th Sense Cloud & AWS IoT models) in its own isolated **Whirlpool Laundry Bridge** (`http://localhost:48001/pair`) |
+| **Peloton Smart Bike** | Active Ride Occupancy Sensor (with post-ride fan cooldown hold to auto-trigger Dyson fans/lights) & Ride Complete notification sensor | Bundled `homebridge-peloton-bike` (Auth0 PKCE + token refresh & AES-256-GCM vault) in its own isolated **Peloton Smart Bike Bridge** (`http://localhost:48003/pair`) |
 | **Other Smart Brands** | LG webOS, Samsung Tizen, Roku, Govee, Kasa/Tapo, Vacuums, etc. | Install verified plugins in `http://localhost:8581` -> **Plugins** (enable **Child Bridge** per brand so TELUS Security stays 100% isolated) |
 
 ---
@@ -153,6 +154,13 @@ Sony Bravia (`Sony Bravia TV Bridge`), Dyson (`Dyson Smart Home Bridge`), and Wh
    - Credentials are encrypted locally with AES-256-GCM inside `~/.homebridge/plugin-persist/homebridge-whirlpool-laundry/` and never written to `config.json`.
    - Both **6th Sense Cloud** and newer **AWS IoT** washers and dryers are discovered automatically and appear live on the page with cycle state, countdown minutes, and door status.
 3. In **`http://localhost:8581` -> Plugins -> Whirlpool Laundry -> Bridge Settings (wrench icon)**, scan the **Whirlpool Laundry Bridge** QR code in **Apple Home -> `+` -> Add Accessory**.
+
+### Step 4b — Pair Your Peloton Bike (`http://localhost:48003/pair`)
+
+1. Open **`http://localhost:48003/pair`** on your computer and sign in with your Peloton email & password (or paste a Bearer/Refresh token if your Peloton account uses Apple/Google SSO).
+   - Tokens are encrypted locally with AES-256-GCM inside `~/.homebridge/plugin-persist/homebridge-peloton-bike/`, automatically refreshed before expiry, and synced automatically between MacBook & Windows.
+2. In **`http://localhost:8581` -> Plugins -> Peloton Bike -> Bridge Settings (wrench icon)**, scan the **Peloton Smart Bike Bridge** QR code in **Apple Home -> `+` -> Add Accessory**.
+3. *(Optional Apple Home Automation):* In **Apple Home -> Automation -> `+` -> A Sensor Detects Something**, select **`Peloton Bike Active` -> Detects Occupancy** to automatically turn on your **Dyson** fan whenever you start a ride (and turn it off automatically after the 2-minute post-ride cooldown)!
 
 ### Step 5 — Automatic Encrypted Bidirectional Sync (MacBook ↔ Windows)
 

@@ -223,6 +223,17 @@ if (Test-Path -LiteralPath $whirlpoolSrc) {
   Copy-Item -LiteralPath $whirlpoolSrc -Destination $whirlpoolDest -Recurse -Force
 }
 
+# Install bundled Peloton Smart Bike plugin into global Homebridge modules.
+$pelotonSrc = Join-Path $repoRoot 'plugins\homebridge-peloton-bike'
+$pelotonDest = Join-Path $globalModules 'homebridge-peloton-bike'
+if (Test-Path -LiteralPath $pelotonSrc) {
+  Write-Host "-> Installing Peloton Smart Bike Homebridge plugin (isolated Child Bridge)..."
+  if (Test-Path -LiteralPath $pelotonDest) {
+    Remove-Item -LiteralPath $pelotonDest -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Copy-Item -LiteralPath $pelotonSrc -Destination $pelotonDest -Recurse -Force
+}
+
 # Upgrade Dyson pairing UI (http://localhost:48000/pair) to match Sony Bravia's guided pairing UI & lock to 127.0.0.1.
 $dysonPairUiSrc = Join-Path $repoRoot 'plugins\dyson-pair-ui\credentials-generator-website.js'
 $dysonPairUiDest = Join-Path $globalModules 'homebridge-dyson-pure-cool\src\credentials-generator-website.js'
@@ -1273,6 +1284,26 @@ function lookupMac(ip) {
     }
   };
   if (wIdx >= 0) cfg.platforms[wIdx] = whirlpoolBlock; else cfg.platforms.push(whirlpoolBlock);
+
+  // Merge Peloton Smart Bike in isolated Child Bridge (never touches Alarmdotcom).
+  let pIdx = cfg.platforms.findIndex(p => p && p.platform === 'PelotonBikePlatform');
+  const prevP = pIdx >= 0 ? cfg.platforms[pIdx] : null;
+  const pelotonBlock = {
+    name: prevP?.name || 'Peloton Bike',
+    platform: 'PelotonBikePlatform',
+    pairingPort: prevP?.pairingPort || 48003,
+    pollInterval: prevP?.pollInterval || 45000,
+    cooldownMinutes: prevP?.cooldownMinutes ?? 2,
+    cyclingOnly: Boolean(prevP?.cyclingOnly),
+    enableWorkoutCompleteAlert: prevP?.enableWorkoutCompleteAlert !== false,
+    ...(prevP || {}),
+    _bridge: prevP?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: 'Peloton Smart Bike Bridge'
+    }
+  };
+  if (pIdx >= 0) cfg.platforms[pIdx] = pelotonBlock; else cfg.platforms.push(pelotonBlock);
 
   fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + '\n', 'utf8');
 

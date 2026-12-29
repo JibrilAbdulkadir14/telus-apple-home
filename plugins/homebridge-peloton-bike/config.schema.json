@@ -1,0 +1,53 @@
+{
+  "pluginAlias": "PelotonBikePlatform",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Connects your **Peloton Bike** into Apple Home so rides automatically trigger fans (like your Dyson), lights, and post-ride scenes. Open **`http://localhost:48003/pair`** on this computer to sign in—tokens are encrypted locally with AES-256-GCM and never stored in `config.json`.",
+  "footerDisplay": "Bound strictly to `127.0.0.1` (localhost) so the pairing portal is only reachable while signed in on this computer.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Accessory Name",
+        "type": "string",
+        "default": "Peloton Bike",
+        "required": true
+      },
+      "pairingPort": {
+        "title": "Localhost Pairing Portal Port",
+        "type": "integer",
+        "default": 48003,
+        "minimum": 1024,
+        "maximum": 65535,
+        "description": "Port on 127.0.0.1 for the local Peloton pairing & live workout status page (http://localhost:48003/pair)."
+      },
+      "pollInterval": {
+        "title": "Workout Poll Interval (ms)",
+        "type": "integer",
+        "default": 45000,
+        "minimum": 20000,
+        "description": "Interval in milliseconds to check for active Peloton rides."
+      },
+      "cooldownMinutes": {
+        "title": "Post-Ride Fan Cooldown Hold (minutes)",
+        "type": "integer",
+        "default": 2,
+        "minimum": 0,
+        "maximum": 30,
+        "description": "Keeps the Apple Home Occupancy Sensor active for N minutes after a ride ends so automated fans keep cooling you down."
+      },
+      "cyclingOnly": {
+        "title": "Trigger on Cycling / Bike Workouts Only",
+        "type": "boolean",
+        "default": false,
+        "description": "When enabled, only Bike/cycling sessions activate occupancy (ignoring floor/meditation app sessions)."
+      },
+      "enableWorkoutCompleteAlert": {
+        "title": "Expose Ride Complete Notification Sensor",
+        "type": "boolean",
+        "default": true,
+        "description": "Pulses a Motion Sensor in Apple Home when an active Peloton workout finishes."
+      }
+    }
+  }
+}

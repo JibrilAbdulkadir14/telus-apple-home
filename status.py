@@ -26,6 +26,7 @@ KNOWN_PLATFORMS: dict[str, str] = {
     "BraviaOSPlatform": "Sony Bravia TV",
     "DysonPureCoolPlatform": "Dyson Smart Home",
     "WhirlpoolLaundryPlatform": "Whirlpool Smart Laundry",
+    "PelotonBikePlatform": "Peloton Smart Bike",
     "config": "Homebridge UI",
 }
 

@@ -51,6 +51,12 @@ class StatusInspectorTests(unittest.TestCase):
                         "pairingPort": 48001,
                         "_bridge": {"username": "0E:11:22:33:44:77", "port": 54999},
                     },
+                    {
+                        "platform": "PelotonBikePlatform",
+                        "name": "Peloton Bike",
+                        "pairingPort": 48003,
+                        "_bridge": {"username": "0E:11:22:33:44:88", "port": 55111},
+                    },
                 ],
             }
             (storage / "config.json").write_text(json.dumps(config), encoding="utf-8")
@@ -92,7 +98,8 @@ class StatusInspectorTests(unittest.TestCase):
             self.assertEqual(report.ui_auth, "form")
             self.assertIn("localhost-only", rendered)
             self.assertIn("Whirlpool Smart Laundry", rendered)
-            self.assertEqual(len(report.endpoints), 4)
+            self.assertIn("Peloton Smart Bike", rendered)
+            self.assertEqual(len(report.endpoints), 5)
             self.assertTrue(report.endpoints[1].is_child_bridge)
             self.assertEqual(report.endpoints[1].port, 56521)
             self.assertTrue(report.endpoints[1].listening)

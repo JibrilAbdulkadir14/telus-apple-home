@@ -9,6 +9,7 @@ export const QOLSYS_PLUGIN = 'homebridge-qolsys';
 export const SONY_BRAVIA_PLUGIN = 'homebridge-bravia-enhanced';
 export const DYSON_PLUGIN = 'homebridge-dyson-pure-cool';
 export const WHIRLPOOL_PLUGIN = 'homebridge-whirlpool-laundry';
+export const PELOTON_PLUGIN = 'homebridge-peloton-bike';
 export const FIREWALL_RULE_NAME = 'Homebridge (Node.js)';
 
 const VIRTUAL_NAME_PREFIX =
@@ -829,6 +830,30 @@ export function mergeSmartHomePlatforms(configObj, { discoveredSonyTvs = [], mak
     platforms[whirlpoolIdx] = whirlpoolBlock;
   } else {
     platforms.push(whirlpoolBlock);
+  }
+
+  // 4. Peloton Smart Bike (PelotonBikePlatform) — isolated in its own Child Bridge.
+  let pelotonIdx = platforms.findIndex(p => p && p.platform === 'PelotonBikePlatform');
+  const existingPeloton = pelotonIdx >= 0 ? platforms[pelotonIdx] : null;
+  const pelotonBlock = {
+    name: existingPeloton?.name || 'Peloton Bike',
+    platform: 'PelotonBikePlatform',
+    pairingPort: existingPeloton?.pairingPort || 48003,
+    pollInterval: existingPeloton?.pollInterval || 45000,
+    cooldownMinutes: existingPeloton?.cooldownMinutes ?? 2,
+    cyclingOnly: Boolean(existingPeloton?.cyclingOnly),
+    enableWorkoutCompleteAlert: existingPeloton?.enableWorkoutCompleteAlert !== false,
+    ...(existingPeloton || {}),
+    _bridge: existingPeloton?._bridge || {
+      username: makeMac(),
+      port: makePort(),
+      name: 'Peloton Smart Bike Bridge'
+    }
+  };
+  if (pelotonIdx >= 0) {
+    platforms[pelotonIdx] = pelotonBlock;
+  } else {
+    platforms.push(pelotonBlock);
   }
 
   return {
