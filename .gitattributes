@@ -9,5 +9,4 @@
 *.css linguist-vendored
 *.yml linguist-vendored
 *.yaml linguist-vendored
-*.py text eol=lf -linguist-vendored
-tests/*.py text eol=lf -linguist-vendored
+*.py text eol=lf
