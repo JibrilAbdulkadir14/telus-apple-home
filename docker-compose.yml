@@ -7,6 +7,7 @@ services:
     environment:
       TZ: ${TZ:-America/Edmonton}
       HOMEBRIDGE_CONFIG_UI_PORT: "8581"
+      HOMEBRIDGE_INSECURE: "1"
     volumes:
       - ./homebridge-data:/homebridge
       - ./plugins/homebridge-whirlpool-laundry:/homebridge/node_modules/homebridge-whirlpool-laundry:ro

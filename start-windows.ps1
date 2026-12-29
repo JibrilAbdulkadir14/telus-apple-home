@@ -533,6 +533,43 @@ if (!idx.startsWith(MARKER)) {
   }
 }
 
+foreach ($hapRel in @('homebridge\node_modules\@homebridge\hap-nodejs\dist\lib\HAPServer.js', '@homebridge\hap-nodejs\dist\lib\HAPServer.js')) {
+  $hapServerJs = Join-Path $globalModules $hapRel
+  if (Test-Path -LiteralPath $hapServerJs) {
+    $env:HB_HAP_SERVER_JS = $hapServerJs
+    $patchHapScript = @'
+const fs = require('node:fs');
+const fp = process.env.HB_HAP_SERVER_JS;
+const MARKER = '// TELUS-HAP-LOCALHOST-INSECURE-V1';
+let src = fs.readFileSync(fp, 'utf8').replace(/\r\n/g, '\n');
+if (!src.includes(MARKER) && src.includes('handleAccessories(connection,')) {
+  if (!src.includes("from 'node:os'") && !src.includes('from "node:os"') && !src.includes('require("os")')) {
+    if (src.includes("import { EventEmitter } from 'node:events';")) {
+      src = src.replace("import { EventEmitter } from 'node:events';", "import { EventEmitter } from 'node:events';\nimport os from 'node:os';");
+    } else if (src.includes('"use strict";')) {
+      src = src.replace('"use strict";', '"use strict";\nconst os = require("os");');
+    }
+  }
+  src = src.replace(
+    '        this.httpServer.on(EventedHTTPServerEvent.CONNECTION_CLOSED, this.handleConnectionClosed.bind(this));\n    }',
+    '        this.httpServer.on(EventedHTTPServerEvent.CONNECTION_CLOSED, this.handleConnectionClosed.bind(this));\n    }\n    _allowInsecureForConnection(connection) {\n        if (!this.allowInsecureRequest) return false;\n        const ra = String(connection?.remoteAddress || "").replace(/^::ffff:/, "");\n        if (!ra) return false;\n        if (ra === "127.0.0.1" || ra === "::1") return true;\n        const la = String(connection?.localAddress || "").replace(/^::ffff:/, "");\n        if (ra === la) return true;\n        for (const list of Object.values((typeof os !== "undefined" && os.networkInterfaces ? os.networkInterfaces() : null) || {})) {\n            for (const iface of list || []) { if (iface && iface.address === ra) return true; }\n        }\n        return false;\n    }'
+  );
+  src = src.replace('const maxBodySize = connection.isAuthenticated() || this.allowInsecureRequest', 'const maxBodySize = connection.isAuthenticated() || this._allowInsecureForConnection(connection)');
+  src = src.replace('handleIdentifyRequest(_connection, _url, _request, _data, response) {\n        // POST body is empty\n        if (this.accessoryInfo.paired() && !this.allowInsecureRequest) {', 'handleIdentifyRequest(connection, _url, _request, _data, response) {\n        // POST body is empty\n        if (this.accessoryInfo.paired() && !this._allowInsecureForConnection(connection)) {');
+  src = src.replaceAll('!this.allowInsecureRequest && this.accessoryInfo.paired()', '!this._allowInsecureForConnection(connection) && this.accessoryInfo.paired()');
+  src = src.replaceAll('!this.allowInsecureRequest && !connection.isAuthenticated()', '!this._allowInsecureForConnection(connection) && !connection.isAuthenticated()');
+  src = src.replaceAll('!(this.allowInsecureRequest && authorizationBuffer', '!(this._allowInsecureForConnection(connection) && authorizationBuffer');
+  fs.writeFileSync(fp, MARKER + '\n' + src, 'utf8');
+}
+'@
+    try {
+      Invoke-NodeCjs $patchHapScript | Out-Null
+    } finally {
+      Remove-Item Env:\HB_HAP_SERVER_JS -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 $ciaoResponderJs = Join-Path $globalModules 'homebridge\node_modules\@homebridge\ciao\lib\Responder.js'
 if (Test-Path -LiteralPath $ciaoResponderJs) {
   $env:HB_CIAO_RESPONDER = $ciaoResponderJs
@@ -1217,12 +1254,12 @@ function lookupMac(ip) {
 
   fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + '\n', 'utf8');
 
-  let startup = { debugMode: false, keepOrphans: false, insecureMode: false, env: {} };
+  let startup = { debugMode: false, keepOrphans: false, insecureMode: true, env: {} };
   if (fs.existsSync(startupFile)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(startupFile, 'utf8'));
       if (parsed && typeof parsed === 'object') {
-        startup = { ...startup, ...parsed, insecureMode: false, env: { ...(parsed.env || {}) } };
+        startup = { ...startup, ...parsed, insecureMode: true, env: { ...(parsed.env || {}) } };
       }
     } catch {}
   }
@@ -1698,7 +1735,7 @@ async function startWindowsHomebridge(physical, reason) {
   if (process.env.NODE_USE_SYSTEM_CA === '1') {
     args.push('--use-system-ca');
   }
-  args.push(hbServiceJs, 'run', '-U', storageDir);
+  args.push(hbServiceJs, 'run', '-I', '-U', storageDir);
   if (globalModules) {
     args.push('-P', globalModules);
   }

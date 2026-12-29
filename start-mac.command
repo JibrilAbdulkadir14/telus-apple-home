@@ -269,7 +269,36 @@ if (!idx.startsWith(MARKER)) {
 ' </dev/tty
 fi
 
-# Authentication is configured only in the locally installed Homebridge UI.
+for HAP_CAND in "$NPM_GLOBAL_MODULES/homebridge/node_modules/@homebridge/hap-nodejs/dist/lib/HAPServer.js" "$NPM_GLOBAL_MODULES/@homebridge/hap-nodejs/dist/lib/HAPServer.js"; do
+  if [[ -f "$HAP_CAND" ]]; then
+    echo "-> Restricting Homebridge UI Accessory Control (-I) strictly to same-host loopback while keeping Accessories tab active..."
+    sudo env "HAP_SERVER_JS=$HAP_CAND" node -e '
+const fs = require("node:fs");
+const fp = process.env.HAP_SERVER_JS;
+const MARKER = "// TELUS-HAP-LOCALHOST-INSECURE-V1";
+let src = fs.readFileSync(fp, "utf8").replace(/\r\n/g, "\n");
+if (!src.includes(MARKER) && src.includes("handleAccessories(connection,")) {
+  if (!src.includes("from \x27node:os\x27") && !src.includes("from \"node:os\"") && !src.includes("require(\"os\")")) {
+    if (src.includes("import { EventEmitter } from \x27node:events\x27;")) {
+      src = src.replace("import { EventEmitter } from \x27node:events\x27;", "import { EventEmitter } from \x27node:events\x27;\nimport os from \x27node:os\x27;");
+    } else if (src.includes("\"use strict\";")) {
+      src = src.replace("\"use strict\";", "\"use strict\";\nconst os = require(\"os\");");
+    }
+  }
+  src = src.replace(
+    "        this.httpServer.on(EventedHTTPServerEvent.CONNECTION_CLOSED, this.handleConnectionClosed.bind(this));\n    }",
+    "        this.httpServer.on(EventedHTTPServerEvent.CONNECTION_CLOSED, this.handleConnectionClosed.bind(this));\n    }\n    _allowInsecureForConnection(connection) {\n        if (!this.allowInsecureRequest) return false;\n        const ra = String(connection?.remoteAddress || \"\").replace(/^::ffff:/, \"\");\n        if (!ra) return false;\n        if (ra === \"127.0.0.1\" || ra === \"::1\") return true;\n        const la = String(connection?.localAddress || \"\").replace(/^::ffff:/, \"\");\n        if (ra === la) return true;\n        for (const list of Object.values((typeof os !== \"undefined\" && os.networkInterfaces ? os.networkInterfaces() : null) || {})) {\n            for (const iface of list || []) { if (iface && iface.address === ra) return true; }\n        }\n        return false;\n    }"
+  );
+  src = src.replace("const maxBodySize = connection.isAuthenticated() || this.allowInsecureRequest", "const maxBodySize = connection.isAuthenticated() || this._allowInsecureForConnection(connection)");
+  src = src.replace("handleIdentifyRequest(_connection, _url, _request, _data, response) {\n        // POST body is empty\n        if (this.accessoryInfo.paired() && !this.allowInsecureRequest) {", "handleIdentifyRequest(connection, _url, _request, _data, response) {\n        // POST body is empty\n        if (this.accessoryInfo.paired() && !this._allowInsecureForConnection(connection)) {");
+  src = src.replaceAll("!this.allowInsecureRequest && this.accessoryInfo.paired()", "!this._allowInsecureForConnection(connection) && this.accessoryInfo.paired()");
+  src = src.replaceAll("!this.allowInsecureRequest && !connection.isAuthenticated()", "!this._allowInsecureForConnection(connection) && !connection.isAuthenticated()");
+  src = src.replaceAll("!(this.allowInsecureRequest && authorizationBuffer", "!(this._allowInsecureForConnection(connection) && authorizationBuffer");
+  fs.writeFileSync(fp, MARKER + "\n" + src, "utf8");
+}
+' </dev/tty
+  fi
+done
 # Do not collect or transmit provider credentials from this public installer.
 echo "-> Configure your own TELUS / Alarm.com credentials only in your local Homebridge UI; existing settings are preserved."
 
@@ -523,12 +552,12 @@ function lookupMac(ip) {
 
   const sFile = process.env.STARTUP_OPTS_FILE;
   if (sFile) {
-    let startup = { debugMode: false, keepOrphans: false, insecureMode: false, env: {} };
+    let startup = { debugMode: false, keepOrphans: false, insecureMode: true, env: {} };
     if (fs.existsSync(sFile)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(sFile, "utf8"));
         if (parsed && typeof parsed === "object") {
-          startup = { ...startup, ...parsed, insecureMode: false, env: { ...(parsed.env || {}) } };
+          startup = { ...startup, ...parsed, insecureMode: true, env: { ...(parsed.env || {}) } };
         }
       } catch {}
     }
@@ -540,6 +569,9 @@ function lookupMac(ip) {
   }
 })();
 '
+# Restore permissions on config/startup files so the non-root launchd user can read/write them cleanly.
+TARGET_USER="${SUDO_USER:-$USER}"
+chown -R "$TARGET_USER" "$STORAGE_DIR" 2>/dev/null || sudo chown -R "$TARGET_USER" "$STORAGE_DIR" 2>/dev/null || true
 chmod 700 "$STORAGE_DIR" 2>/dev/null || true
 find "$STORAGE_DIR" -type d -exec chmod 700 {} + 2>/dev/null || true
 find "$STORAGE_DIR" -type f -exec chmod 600 {} + 2>/dev/null || true

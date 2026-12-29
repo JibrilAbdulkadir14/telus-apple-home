@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BRAVIA_LOCALHOST_PATCH_MARKER,
   configureSonyBraviaButtons,
+  HAP_LOCALHOST_INSECURE_MARKER,
   healCachedAccessoriesList,
   listAdapters,
   mergeSmartHomePlatforms,
@@ -23,6 +24,7 @@ import {
   transformAdcIndexJs,
   transformBraviaIndexJs,
   transformBraviaLocalhostSecurityJs,
+  transformHapServerLocalhostInsecureJs,
   updateBridgeConfig,
   validateNodeVersion,
   writeUpdatedBridgeConfig
@@ -141,18 +143,70 @@ test('writeUpdatedBridgeConfig writes atomically and cleans up on malformed JSON
   }
 });
 
-test('mergeStartupOptions enforces insecureMode=false while adding plugin paths and system CA env', () => {
+test('mergeStartupOptions preserves Accessories tab (insecureMode=true) while adding plugin paths and system CA env', () => {
   const merged = mergeStartupOptions(
-    { debugMode: true, insecureMode: true, env: { CUSTOM_FLAG: 'yes' } },
+    { debugMode: true, env: { CUSTOM_FLAG: 'yes' } },
     { globalModules: 'C:\\Users\\example-user\\AppData\\Roaming\\npm\\node_modules', useSystemCa: true }
   );
   assert.equal(merged.debugMode, true);
-  assert.equal(merged.insecureMode, false);
+  assert.equal(merged.insecureMode, true);
   assert.equal(merged.env.CUSTOM_FLAG, 'yes');
   assert.equal(merged.env.UIX_CUSTOM_PLUGIN_PATH, 'C:\\Users\\example-user\\AppData\\Roaming\\npm\\node_modules');
   assert.equal(merged.env.NODE_PATH, 'C:\\Users\\example-user\\AppData\\Roaming\\npm\\node_modules');
   assert.equal(merged.env.NODE_USE_SYSTEM_CA, '1');
   assert.equal(merged.env.NODE_OPTIONS, '--use-system-ca');
+
+  const sampleHap = `import { EventEmitter } from 'node:events';
+export class HAPServer {
+    constructor() {
+        this.allowInsecureRequest = true;
+        this.httpServer = { on() {} };
+        this.httpServer.on(EventedHTTPServerEvent.CONNECTION_CLOSED, this.handleConnectionClosed.bind(this));
+    }
+    handleConnectionClosed() {}
+    req(connection) {
+        const maxBodySize = connection.isAuthenticated() || this.allowInsecureRequest ? 1 : 0;
+        return maxBodySize;
+    }
+    handleIdentifyRequest(_connection, _url, _request, _data, response) {
+        // POST body is empty
+        if (this.accessoryInfo.paired() && !this.allowInsecureRequest) {}
+    }
+    handlePairSetup(connection) {
+        if (!this.allowInsecureRequest && this.accessoryInfo.paired()) {}
+    }
+    handleAccessories(connection, _url, _request, _data, response) {
+        if (!this.allowInsecureRequest && !connection.isAuthenticated()) {}
+    }
+    handleResource(connection) {
+        const authorizationBuffer = Buffer.from('1');
+        if (!(this.allowInsecureRequest && authorizationBuffer)) {}
+    }
+}`;
+  const hapPatched = transformHapServerLocalhostInsecureJs(sampleHap);
+  assert.ok(hapPatched.includes(HAP_LOCALHOST_INSECURE_MARKER));
+  assert.ok(hapPatched.includes("import os from 'node:os';"));
+  assert.ok(hapPatched.includes('_allowInsecureForConnection(connection)'));
+  assert.ok(hapPatched.includes('!(this._allowInsecureForConnection(connection) && authorizationBuffer'));
+  assert.equal(transformHapServerLocalhostInsecureJs(hapPatched), hapPatched);
+
+  // Verify runtime behavior of _allowInsecureForConnection on both loopback/same-host and foreign Wi-Fi IPs
+  const evalSrc = hapPatched
+    .replace("import { EventEmitter } from 'node:events';", '')
+    .replace("import os from 'node:os';", '')
+    .replace('export class HAPServer', 'const EventedHTTPServerEvent = {}; class HAPServer') + '\nreturn HAPServer;';
+  const HapClass = new Function('os', evalSrc)({
+    networkInterfaces: () => ({ en0: [{ address: '192.168.1.42' }] })
+  });
+  const srv = new HapClass();
+  assert.equal(srv._allowInsecureForConnection({ remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' }), true);
+  assert.equal(srv._allowInsecureForConnection({ remoteAddress: '::ffff:127.0.0.1', localAddress: '::ffff:127.0.0.1' }), true);
+  assert.equal(srv._allowInsecureForConnection({ remoteAddress: '::1', localAddress: '::1' }), true);
+  assert.equal(srv._allowInsecureForConnection({ remoteAddress: '192.168.1.42', localAddress: '192.168.1.42' }), true);
+  assert.equal(srv._allowInsecureForConnection({ remoteAddress: '::ffff:192.168.1.42', localAddress: '0.0.0.0' }), true);
+  assert.equal(srv._allowInsecureForConnection({ remoteAddress: '192.168.1.99', localAddress: '192.168.1.42' }), false);
+  srv.allowInsecureRequest = false;
+  assert.equal(srv._allowInsecureForConnection({ remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' }), false);
 });
 
 test('TELUS plugin patches fix Fahrenheit setpoint No Response and camera WebSocket alerts', () => {

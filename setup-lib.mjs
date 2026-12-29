@@ -153,8 +153,8 @@ export function mergeStartupOptions(existing, { globalModules, useSystemCa = fal
   return {
     debugMode: Boolean(base.debugMode),
     keepOrphans: Boolean(base.keepOrphans),
+    insecureMode: base.insecureMode !== false,
     ...base,
-    insecureMode: false,
     env
   };
 }
@@ -839,6 +839,76 @@ export function mergeSmartHomePlatforms(configObj, { discoveredSonyTvs = [], mak
 
 export const SONY_BUTTONS_PATCH_MARKER = '// TELUS-SONY-BUTTONS-PATCH-V1';
 export const BRAVIA_LOCALHOST_PATCH_MARKER = '// TELUS-BRAVIA-LOCALHOST-PATCH-V1';
+export const HAP_LOCALHOST_INSECURE_MARKER = '// TELUS-HAP-LOCALHOST-INSECURE-V1';
+
+export function transformHapServerLocalhostInsecureJs(source) {
+  if (typeof source !== 'string' || !source.includes('handleAccessories(connection,')) {
+    throw new Error('Unexpected HAPServer.js layout.');
+  }
+  if (source.includes(HAP_LOCALHOST_INSECURE_MARKER)) return source;
+
+  let next = source.replace(/\r\n/g, '\n');
+  if (!next.includes("from 'node:os'") && !next.includes('from "node:os"') && !next.includes('require("os")')) {
+    if (next.includes("import { EventEmitter } from 'node:events';")) {
+      next = next.replace(
+        "import { EventEmitter } from 'node:events';",
+        "import { EventEmitter } from 'node:events';\nimport os from 'node:os';"
+      );
+    } else if (next.includes('"use strict";')) {
+      next = next.replace('"use strict";', '"use strict";\nconst os = require("os");');
+    }
+  }
+  next = next.replace(
+    '        this.httpServer.on(EventedHTTPServerEvent.CONNECTION_CLOSED, this.handleConnectionClosed.bind(this));\n    }',
+    `        this.httpServer.on(EventedHTTPServerEvent.CONNECTION_CLOSED, this.handleConnectionClosed.bind(this));
+    }
+    _allowInsecureForConnection(connection) {
+        if (!this.allowInsecureRequest) {
+            return false;
+        }
+        const ra = String(connection?.remoteAddress || '').replace(/^::ffff:/, '');
+        if (!ra) {
+            return false;
+        }
+        if (ra === '127.0.0.1' || ra === '::1') {
+            return true;
+        }
+        const la = String(connection?.localAddress || '').replace(/^::ffff:/, '');
+        if (ra === la) {
+            return true;
+        }
+        for (const list of Object.values((typeof os !== 'undefined' && os.networkInterfaces ? os.networkInterfaces() : null) || {})) {
+            for (const iface of list || []) {
+                if (iface && iface.address === ra) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }`
+  );
+  next = next.replace(
+    'const maxBodySize = connection.isAuthenticated() || this.allowInsecureRequest',
+    'const maxBodySize = connection.isAuthenticated() || this._allowInsecureForConnection(connection)'
+  );
+  next = next.replace(
+    'handleIdentifyRequest(_connection, _url, _request, _data, response) {\n        // POST body is empty\n        if (this.accessoryInfo.paired() && !this.allowInsecureRequest) {',
+    'handleIdentifyRequest(connection, _url, _request, _data, response) {\n        // POST body is empty\n        if (this.accessoryInfo.paired() && !this._allowInsecureForConnection(connection)) {'
+  );
+  next = next.replaceAll(
+    '!this.allowInsecureRequest && this.accessoryInfo.paired()',
+    '!this._allowInsecureForConnection(connection) && this.accessoryInfo.paired()'
+  );
+  next = next.replaceAll(
+    '!this.allowInsecureRequest && !connection.isAuthenticated()',
+    '!this._allowInsecureForConnection(connection) && !connection.isAuthenticated()'
+  );
+  next = next.replaceAll(
+    '!(this.allowInsecureRequest && authorizationBuffer',
+    '!(this._allowInsecureForConnection(connection) && authorizationBuffer'
+  );
+  return `${HAP_LOCALHOST_INSECURE_MARKER}\n${next}`;
+}
 
 export function transformBraviaLocalhostSecurityJs(source) {
   if (typeof source !== 'string' || !source.includes('this.webServer = http.createServer')) {
