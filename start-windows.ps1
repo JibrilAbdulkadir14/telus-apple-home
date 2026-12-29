@@ -2039,18 +2039,23 @@ if ($hasSecureHomeKitFw) {
 function Lock-DirectoryOwnerOnly {
   param([Parameter(Mandatory = $true)][string]$TargetPath)
   if (-not (Test-Path -LiteralPath $TargetPath)) { return }
-  $ownerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-  $acl = New-Object System.Security.AccessControl.DirectorySecurity
-  $acl.SetAccessRuleProtection($true, $false)
-  $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-  $prop = [Security.AccessControl.PropagationFlags]::None
-  $full = [Security.AccessControl.FileSystemRights]::FullControl
-  $allow = [Security.AccessControl.AccessControlType]::Allow
-  foreach ($sidStr in @('S-1-5-18', 'S-1-5-32-544', $ownerSid.Value)) {
-    $sid = New-Object Security.Principal.SecurityIdentifier($sidStr)
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $full, $inherit, $prop, $allow)))
-  }
-  Set-Acl -LiteralPath $TargetPath -AclObject $acl
+  $ownerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $keepSids = @('S-1-5-18', 'S-1-5-32-544', $ownerSid)
+  & icacls.exe $TargetPath /inheritance:r `
+    /grant:r "*S-1-5-18:(OI)(CI)(F)" "*S-1-5-32-544:(OI)(CI)(F)" "*$($ownerSid):(OI)(CI)(F)" /Q | Out-Null
+  try {
+    $curAcl = Get-Acl -LiteralPath $TargetPath
+    foreach ($rule in @($curAcl.Access)) {
+      try {
+        $sidVal = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+      } catch {
+        $sidVal = $rule.IdentityReference.Value
+      }
+      if ($sidVal -and ($keepSids -notcontains $sidVal)) {
+        & icacls.exe $TargetPath /remove "*$sidVal" /Q | Out-Null
+      }
+    }
+  } catch {}
   Get-ChildItem -LiteralPath $TargetPath -Force -ErrorAction SilentlyContinue | ForEach-Object {
     & icacls.exe $_.FullName /reset /T /C /Q | Out-Null
   }
