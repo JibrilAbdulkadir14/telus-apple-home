@@ -1,8 +1,8 @@
 {
   "name": "homebridge-peloton-bike",
   "displayName": "Peloton Smart Bike",
-  "version": "1.0.0",
-  "description": "Homebridge dynamic platform plugin for Peloton Bike and workouts with Auth0 PKCE auto-refresh, AES-256-GCM vault, post-ride fan cooldown, and Homebridge UI settings.",
+  "version": "1.1.0",
+  "description": "Homebridge dynamic platform plugin for Peloton Bike with Netflix, Disney+, YouTube & Peloton Home command tiles, live Peloton screen streaming over Wireless ADB, Auth0 PKCE auto-refresh, AES-256-GCM vault, and post-ride Dyson fan cooldown.",
   "author": "homebridge-peloton-bike contributors",
   "license": "MIT",
   "main": "index.js",

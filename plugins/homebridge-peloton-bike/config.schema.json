@@ -2,8 +2,8 @@
   "pluginAlias": "PelotonBikePlatform",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "Connects your **Peloton Bike** into Apple Home so rides automatically trigger fans (like Dyson), lights, and post-ride scenes. Configure your account below, or leave credentials blank on desktop installs and sign in at **`http://localhost:48003/pair`** so tokens stay exclusively inside the encrypted AES-256-GCM vault.",
-  "footerDisplay": "Supports Child Bridge isolation, Auth0 PKCE token refresh, Post-Ride Fan Cooldown hold, and Ride Complete alerts.",
+  "headerDisplay": "Connects your **Peloton Bike** into Apple Home for live ride detection (auto-triggering Dyson fans & lights), **1-tap Netflix, Disney+, YouTube & Peloton Home command tiles**, iPhone Control Center Remote control, and **Live Peloton Screen** viewing over local Wireless ADB. Configure below or open **`http://localhost:48003/pair`**.",
+  "footerDisplay": "Supports Child Bridge isolation, Auth0 PKCE token refresh, Wireless ADB Entertainment App launching & live H.264 screen streaming, Post-Ride Fan Cooldown hold, and Ride Complete alerts.",
   "schema": {
     "type": "object",
     "properties": {
@@ -12,6 +12,38 @@
         "type": "string",
         "default": "Peloton Bike",
         "required": true
+      },
+      "pelotonIp": {
+        "title": "Peloton Tablet Wi-Fi IP Address (Optional — for Netflix, Disney+, YouTube & Live Screen)",
+        "type": "string",
+        "placeholder": "192.168.10.55",
+        "description": "Local Wi-Fi IPv4 of your Peloton touchscreen (Settings -> Wi-Fi -> connected network -> IP address) for Wireless ADB app launching and live screen viewing. Can also be saved at http://localhost:48003/pair."
+      },
+      "adbPort": {
+        "title": "Peloton Wireless ADB Port",
+        "type": "integer",
+        "default": 5555,
+        "minimum": 1,
+        "maximum": 65535,
+        "description": "TCP port for Android Wireless Debugging / ADB on the Peloton tablet (default 5555)."
+      },
+      "enableAppButtons": {
+        "title": "Expose Netflix, Disney+, YouTube & Peloton Home Command Tiles",
+        "type": "boolean",
+        "default": true,
+        "description": "Exposes 1-tap Apple Home switches (Peloton Netflix, Peloton Disney+, Peloton YouTube, and Peloton Home) for tiles, scenes, and Siri voice commands."
+      },
+      "enableScreenTv": {
+        "title": "Expose Peloton Screen TV Input Switcher & Remote",
+        "type": "boolean",
+        "default": true,
+        "description": "Exposes a Peloton Screen Television service with Peloton, Netflix, Disney+, and YouTube inputs plus Apple iPhone Control Center Remote D-Pad & volume controls."
+      },
+      "enableScreenCamera": {
+        "title": "Expose Peloton Live Screen Feed in Apple Home",
+        "type": "boolean",
+        "default": true,
+        "description": "Streams the live Peloton touchscreen into Apple Home as a Camera tile (H.264 live video + snapshots in RAM, zero disk writes)."
       },
       "username": {
         "title": "Peloton Email / Username (Optional — or pair via localhost UI)",
@@ -46,14 +78,14 @@
         "default": 48003,
         "minimum": 1024,
         "maximum": 65535,
-        "description": "Port on 127.0.0.1 for the local Peloton pairing & live workout status page (http://localhost:48003/pair)."
+        "description": "Port on 127.0.0.1 for the local Peloton pairing, app launcher & live workout status page (http://localhost:48003/pair)."
       },
       "pollInterval": {
-        "title": "Workout Poll Interval (ms)",
+        "title": "Workout & Screen Poll Interval (ms)",
         "type": "integer",
         "default": 45000,
         "minimum": 20000,
-        "description": "Interval in milliseconds to check for active Peloton rides."
+        "description": "Interval in milliseconds to check for active Peloton rides and refresh screen state."
       },
       "cooldownMinutes": {
         "title": "Post-Ride Fan Cooldown Hold (minutes)",

@@ -927,7 +927,7 @@ class LanSyncNode {
         size: buf.length,
         pairedCount,
         configVersion,
-        savedAtMs: /^plugin-persist\/homebridge-(?:whirlpool-laundry|peloton-bike)\/session\.enc\.json$/.test(relPath)
+        savedAtMs: /^plugin-persist\/homebridge-(?:whirlpool-laundry|peloton-bike)\/(?:session|adbkey)\.enc\.json$/.test(relPath)
           ? parseWhirlpoolSessionSavedAt(buf)
           : 0,
         dataB64: buf.toString('base64')
@@ -1183,9 +1183,12 @@ class LanSyncNode {
     const remoteFiles = remoteSnap.files && typeof remoteSnap.files === 'object' ? remoteSnap.files : {};
     const handledPaths = new Set(['config.json']);
 
-    for (const vaultPlugin of ['homebridge-whirlpool-laundry', 'homebridge-peloton-bike']) {
-      const vKeyRel = `plugin-persist/${vaultPlugin}/vault.key`;
-      const vSessRel = `plugin-persist/${vaultPlugin}/session.enc.json`;
+    const vaultPairs = [
+      ['plugin-persist/homebridge-whirlpool-laundry/vault.key', 'plugin-persist/homebridge-whirlpool-laundry/session.enc.json'],
+      ['plugin-persist/homebridge-peloton-bike/vault.key', 'plugin-persist/homebridge-peloton-bike/session.enc.json'],
+      ['plugin-persist/homebridge-peloton-bike/adb-vault.key', 'plugin-persist/homebridge-peloton-bike/adbkey.enc.json']
+    ];
+    for (const [vKeyRel, vSessRel] of vaultPairs) {
       if (remoteFiles[vKeyRel] && remoteFiles[vSessRel]) {
         handledPaths.add(vKeyRel);
         handledPaths.add(vSessRel);

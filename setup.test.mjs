@@ -1198,6 +1198,174 @@ test('MacBook Pro & Windows PC plugin auto-discovers peers, builds Wake-on-LAN p
   }
 });
 
+test('Peloton Wireless ADB authenticates RSA-2048 tokens, launches Netflix/Disney+/YouTube, captures screenshots, and exposes Apple Home tiles', async () => {
+  const net = await import('node:net');
+  const {
+    PELOTON_APPS,
+    PelotonAdbController,
+    PelotonScreenStreamingDelegate,
+    buildAdbFrame,
+    encodeAndroidRsaPublicKey,
+    isValidLanHost,
+    parseAdbFrames,
+    signAdbAuthToken
+  } = require('./plugins/homebridge-peloton-bike/lib/peloton-adb.js');
+
+  assert.equal(isValidLanHost('192.168.10.55'), true);
+  assert.equal(isValidLanHost('127.0.0.1'), false);
+  assert.equal(isValidLanHost('127.0.0.1', true), true);
+  assert.deepEqual(PELOTON_APPS.map(a => a.id), ['peloton', 'netflix', 'disney', 'youtube']);
+
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'peloton-adb-test-'));
+  const receivedServices = [];
+  let acceptedPubKey = '';
+
+  const fakePng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(128, 0x42)
+  ]);
+
+  const CMD_CNXN = 0x4e584e43;
+  const CMD_AUTH = 0x48545541;
+  const CMD_OPEN = 0x4e45504f;
+  const CMD_OKAY = 0x59414b4f;
+  const CMD_CLSE = 0x45534c43;
+  const CMD_WRTE = 0x45545257;
+
+  // Mock Peloton Android ADB daemon (adbd) on 127.0.0.1:0
+  const mockAdbd = net.createServer(sock => {
+    let buf = Buffer.alloc(0);
+    const token = crypto.randomBytes(20);
+    sock.on('data', chunk => {
+      buf = Buffer.concat([buf, chunk]);
+      const parsed = parseAdbFrames(buf);
+      buf = parsed.remaining;
+      for (const f of parsed.frames) {
+        if (f.command === CMD_CNXN) {
+          sock.write(buildAdbFrame(CMD_AUTH, 1, 0, token));
+        } else if (f.command === CMD_AUTH && f.arg0 === 2) {
+          if (acceptedPubKey) {
+            sock.write(buildAdbFrame(CMD_CNXN, 0x01000001, 262144, Buffer.from('device::ro.product.model=PLTN-RB1VO\0')));
+          } else {
+            // Simulate first-time connection before user taps Allow -> request RSAPUBLICKEY (arg0=3)
+            sock.write(buildAdbFrame(CMD_AUTH, 1, 0, token));
+          }
+        } else if (f.command === CMD_AUTH && f.arg0 === 3) {
+          acceptedPubKey = f.data.toString('utf8').replace(/\0+$/, '');
+          sock.write(buildAdbFrame(CMD_CNXN, 0x01000001, 262144, Buffer.from('device::ro.product.model=PLTN-RB1VO\0')));
+        } else if (f.command === CMD_OPEN) {
+          const localId = f.arg0;
+          const svc = f.data.toString('utf8').replace(/\0+$/, '');
+          receivedServices.push(svc);
+          sock.write(buildAdbFrame(CMD_OKAY, 42, localId));
+          let payload = Buffer.from('ok\n');
+          if (svc.startsWith('shell:dumpsys power')) {
+            payload = Buffer.from([
+              'mWakefulness=Awake',
+              'mCurrentFocus=Window{123 u0 com.disney.disneyplus/com.bamtechmedia.dominguez.main.MainActivity}',
+              'package:com.onepeloton.callisto',
+              'package:com.netflix.mediaclient',
+              'package:com.disney.disneyplus',
+              'package:com.google.android.youtube'
+            ].join('\n'));
+          } else if (svc === 'exec:screencap -p') {
+            payload = fakePng;
+          }
+          sock.write(buildAdbFrame(CMD_WRTE, 42, localId, payload));
+        } else if (f.command === CMD_OKAY) {
+          sock.write(buildAdbFrame(CMD_CLSE, 42, f.arg0));
+        }
+      }
+    });
+  });
+
+  await new Promise(resolve => mockAdbd.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockAdbd.address().port;
+
+  try {
+    const adb = new PelotonAdbController({
+      vault: { persistDir: tmpDir },
+      initialHost: '127.0.0.1',
+      initialPort: mockPort,
+      allowLoopbackForTest: true,
+      log: { info() {}, warn() {}, debug() {} }
+    });
+
+    const keys = adb.keyStore.getOrCreateKeyPair();
+    const b64Struct = encodeAndroidRsaPublicKey(keys.publicKeyPem).split(' ')[0];
+    assert.equal(Buffer.from(b64Struct, 'base64').length, 524);
+    const sampleTok = crypto.randomBytes(20);
+    const sig = signAdbAuthToken(keys.privateKeyPem, sampleTok);
+    const recovered = crypto.publicDecrypt(
+      { key: keys.publicKeyPem, padding: crypto.constants.RSA_PKCS1_PADDING },
+      sig
+    );
+    assert.deepEqual(recovered.subarray(-20), sampleTok);
+
+    // 1. Refresh screen status (exercises first-time AUTH public key send -> CNXN -> shell)
+    const status = await adb.refreshScreenStatus();
+    assert.equal(status.online, true);
+    assert.equal(status.authorized, true);
+    assert.equal(status.screenAwake, true);
+    assert.equal(status.activeAppId, 'disney');
+    assert.ok(acceptedPubKey.includes('homebridge@peloton'));
+
+    // 2. Launch Netflix, Disney+, YouTube & Peloton Home (exercises cached RSA signature fast-path)
+    await adb.launchApp('netflix');
+    assert.equal(adb.activeAppId, 'netflix');
+    assert.ok(receivedServices.some(s => s.includes('monkey -p com.netflix.mediaclient')));
+
+    await adb.launchApp('disney');
+    assert.equal(adb.activeAppId, 'disney');
+    assert.ok(receivedServices.some(s => s.includes('monkey -p com.disney.disneyplus')));
+
+    await adb.launchApp('youtube');
+    assert.equal(adb.activeAppId, 'youtube');
+    assert.ok(receivedServices.some(s => s.includes('monkey -p com.google.android.youtube')));
+
+    await adb.launchApp('peloton');
+    assert.equal(adb.activeAppId, 'peloton');
+    assert.ok(receivedServices.some(s => s.includes('monkey -p com.onepeloton.callisto')));
+
+    // 3. Capture PNG screenshot via exec:screencap -p
+    const png = await adb.captureScreenshotPng();
+    assert.deepEqual(png, fakePng);
+
+    // 4. Verify PelotonScreenStreamingDelegate prepareStream
+    const fakeHap = {
+      SRTPCryptoSuites: { AES_CM_128_HMAC_SHA1_80: 0 },
+      H264Profile: { BASELINE: 0, MAIN: 1, HIGH: 2 },
+      H264Level: { LEVEL3_1: 0, LEVEL3_2: 1, LEVEL4_0: 2 },
+      StreamRequestTypes: { START: 'start', RECONFIGURE: 'reconfigure', STOP: 'stop' },
+      CameraController: class FakeCam {
+        static generateSynchronisationSource() { return 87654321; }
+        constructor(opts) { this.opts = opts; }
+      }
+    };
+    const screenDelegate = new PelotonScreenStreamingDelegate({
+      hap: fakeHap,
+      adb,
+      log: { info() {}, warn() {}, debug() {} }
+    });
+    const ctrl = screenDelegate.createController();
+    assert.equal(ctrl.opts.cameraStreamCount, 2);
+    const prep = await new Promise((resolve, reject) => {
+      screenDelegate.prepareStream({
+        sessionID: 'pelo-1',
+        targetAddress: '127.0.0.1',
+        addressVersion: 'ipv4',
+        video: { port: 53000, srtp_key: crypto.randomBytes(16), srtp_salt: crypto.randomBytes(14) }
+      }, (err, res) => (err ? reject(err) : resolve(res)));
+    });
+    assert.equal(prep.video.ssrc, 87654321);
+    assert.ok(prep.video.port > 0);
+    screenDelegate.handleStreamRequest({ sessionID: 'pelo-1', type: 'stop' }, () => {});
+  } finally {
+    await new Promise(resolve => mockAdbd.close(resolve));
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('repository files stay strictly generic without personal emails, credentials, or device MACs', async () => {
   async function collectFiles(dir) {
     const entries = await readdir(dir, { withFileTypes: true });
