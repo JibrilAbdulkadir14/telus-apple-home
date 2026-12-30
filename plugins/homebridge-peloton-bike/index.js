@@ -85,6 +85,25 @@ class PelotonBikePlatform {
   }
 
   async _boot() {
+    if (!this.client.hasCredentials()) {
+      if (this.config.accessToken) {
+        try {
+          await this.client.pairWithTokens({
+            accessToken: this.config.accessToken,
+            refreshToken: this.config.refreshToken || ''
+          });
+        } catch (err) {
+          this.log.warn(`[Peloton] Configured token sign-in warning (${err.message || err}).`);
+        }
+      } else if (this.config.username && this.config.password) {
+        try {
+          await this.client.loginWithPassword(this.config.username, this.config.password);
+        } catch (err) {
+          this.log.warn(`[Peloton] Configured password sign-in warning (${err.message || err}).`);
+        }
+      }
+    }
+
     if (this.client.hasCredentials()) {
       try {
         const st = await this.client.refreshWorkoutState();
@@ -94,7 +113,7 @@ class PelotonBikePlatform {
         this.log.warn(`[Peloton] Startup check warning (${err.message || err}). Visit http://localhost:${this.pairingPort}/pair if re-pairing is needed.`);
       }
     } else {
-      this.log.info(`[Peloton] Pairing required — open http://localhost:${this.pairingPort}/pair on this computer to link your Peloton Bike.`);
+      this.log.info(`[Peloton] Pairing required — configure credentials in Homebridge UI Settings or open http://localhost:${this.pairingPort}/pair on this computer to link your Peloton Bike.`);
     }
 
     this.pollTimer = setInterval(() => {

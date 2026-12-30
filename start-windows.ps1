@@ -252,6 +252,17 @@ if (Test-Path -LiteralPath $pelotonSrc) {
   Copy-Item -LiteralPath $pelotonSrc -Destination $pelotonDest -Recurse -Force
 }
 
+# Install bundled MacBook Pro & Windows PC plugin into global Homebridge modules.
+$computerSrc = Join-Path $repoRoot 'plugins\homebridge-computer-control'
+$computerDest = Join-Path $globalModules 'homebridge-computer-control'
+if (Test-Path -LiteralPath $computerSrc) {
+  Write-Host "-> Installing MacBook Pro & Windows PC Homebridge plugin (isolated Child Bridge)..."
+  if (Test-Path -LiteralPath $computerDest) {
+    Remove-Item -LiteralPath $computerDest -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Copy-Item -LiteralPath $computerSrc -Destination $computerDest -Recurse -Force
+}
+
 # Upgrade Dyson pairing UI (http://localhost:48000/pair) to match Sony Bravia's guided pairing UI & lock to 127.0.0.1.
 $dysonPairUiSrc = Join-Path $repoRoot 'plugins\dyson-pair-ui\credentials-generator-website.js'
 $dysonPairUiDest = Join-Path $globalModules 'homebridge-dyson-pure-cool\src\credentials-generator-website.js'
@@ -1348,6 +1359,27 @@ function lookupMac(ip) {
     }
   };
   if (pIdx >= 0) cfg.platforms[pIdx] = pelotonBlock; else cfg.platforms.push(pelotonBlock);
+
+  // Merge MacBook Pro & Windows PC tiles in isolated Child Bridge (never touches Alarmdotcom).
+  let cIdx = cfg.platforms.findIndex(p => p && p.platform === 'ComputerControlPlatform');
+  const prevC = cIdx >= 0 ? cfg.platforms[cIdx] : null;
+  const computerBlock = {
+    name: prevC?.name || 'Computers',
+    platform: 'ComputerControlPlatform',
+    macbookName: prevC?.macbookName || 'MacBook Pro',
+    windowsName: prevC?.windowsName || 'Windows PC',
+    offAction: prevC?.offAction || 'lock',
+    enableOccupancySensor: prevC?.enableOccupancySensor !== false,
+    pollInterval: prevC?.pollInterval || 15000,
+    pairingPort: prevC?.pairingPort || 48004,
+    ...(prevC || {}),
+    _bridge: prevC?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: 'Computers Bridge'
+    }
+  };
+  if (cIdx >= 0) cfg.platforms[cIdx] = computerBlock; else cfg.platforms.push(computerBlock);
 
   fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + '\n', 'utf8');
 

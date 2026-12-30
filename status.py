@@ -27,6 +27,7 @@ KNOWN_PLATFORMS: dict[str, str] = {
     "DysonPureCoolPlatform": "Dyson Smart Home",
     "WhirlpoolLaundryPlatform": "Whirlpool Smart Laundry",
     "PelotonBikePlatform": "Peloton Smart Bike",
+    "ComputerControlPlatform": "MacBook & Windows Computers",
     "config": "Homebridge UI",
 }
 
@@ -142,8 +143,10 @@ def _safe_load_json(path: Path) -> Any:
 
 def classify_camera_stream_tier(model: str, is_doorbell: bool) -> str:
     upper = model.upper()
-    if is_doorbell or "VDB105" in upper or "SKYBELL" in upper:
-        return "Doorbell Chime + Snapshot Popup (WebRTC locked by SkyBell firmware)"
+    if "VDB105" in upper or "SKYBELL" in upper:
+        return "Doorbell Chime + Snapshot Popup (WebRTC locked by SkyBell firmware; swap to ADC-VDB750 for live video)"
+    if is_doorbell or "VDB750" in upper or "VDB770" in upper:
+        return "Native Janus WebRTC Live Doorbell Video + Chime (RAM-only, 0 disk writes)"
     if "V722" in upper:
         return "Cloud Janus WebRTC + WebSocket Proxy & Snapshot Fallback"
     return "Native Janus WebRTC Live Video (RAM-only, 0 disk writes)"

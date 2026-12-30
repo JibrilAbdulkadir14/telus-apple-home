@@ -2,9 +2,17 @@
   "name": "homebridge-peloton-bike",
   "displayName": "Peloton Smart Bike",
   "version": "1.0.0",
-  "description": "Homebridge Child Bridge plugin for Peloton Bike and fitness workouts with AES-256-GCM credential vault and a localhost-only pairing portal.",
+  "description": "Homebridge dynamic platform plugin for Peloton Bike and workouts with Auth0 PKCE auto-refresh, AES-256-GCM vault, post-ride fan cooldown, and Homebridge UI settings.",
+  "author": "homebridge-peloton-bike contributors",
   "license": "MIT",
   "main": "index.js",
+  "files": [
+    "index.js",
+    "config.schema.json",
+    "lib/",
+    "README.md",
+    "LICENSE"
+  ],
   "keywords": [
     "homebridge-plugin",
     "peloton",

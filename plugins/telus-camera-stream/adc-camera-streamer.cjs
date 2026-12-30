@@ -787,7 +787,8 @@ class AdcCameraStreamingDelegate {
     }
 
     let sourceCfg = null;
-    if (!this.accessory.context.isDoorbell && !this.accessory.context.isNotCommunicating) {
+    const isSkybellLocked = /VDB105|SKYBELL/i.test(camModel);
+    if (!isSkybellLocked && !this.accessory.context.isNotCommunicating) {
       try {
         sourceCfg = await this._queryAlarmComLiveSource(camId);
       } catch {}

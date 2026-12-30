@@ -595,6 +595,14 @@ class WhirlpoolClient {
       this.log.debug?.(`[Whirlpool] AWS IoT discovery note: ${err.message || err}`);
     }
 
+    if (discovered.length > 0) {
+      const activeKeys = new Set(discovered.map(item => `${item.said}:${item.kind}`));
+      for (const existingKey of Array.from(this.appliances.keys())) {
+        if (!activeKeys.has(existingKey)) {
+          this.appliances.delete(existingKey);
+        }
+      }
+    }
     for (const item of discovered) {
       this.appliances.set(`${item.said}:${item.kind}`, item);
     }

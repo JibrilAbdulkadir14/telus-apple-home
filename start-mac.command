@@ -112,6 +112,13 @@ if [[ -d "$SCRIPT_DIR/plugins/homebridge-peloton-bike" ]]; then
   sudo chmod -R a+rX "$NPM_GLOBAL_MODULES/homebridge-peloton-bike"
 fi
 
+if [[ -d "$SCRIPT_DIR/plugins/homebridge-computer-control" ]]; then
+  echo "-> Installing MacBook Pro & Windows PC Homebridge plugin (isolated Child Bridge)..."
+  sudo rm -rf "$NPM_GLOBAL_MODULES/homebridge-computer-control"
+  sudo cp -R "$SCRIPT_DIR/plugins/homebridge-computer-control" "$NPM_GLOBAL_MODULES/homebridge-computer-control"
+  sudo chmod -R a+rX "$NPM_GLOBAL_MODULES/homebridge-computer-control"
+fi
+
 if [[ -f "$SCRIPT_DIR/plugins/dyson-pair-ui/credentials-generator-website.js" && -d "$NPM_GLOBAL_MODULES/homebridge-dyson-pure-cool/src" ]]; then
   echo "-> Upgrading Dyson pairing UI (http://localhost:48000/pair) to match Sony TV pairing & locking to localhost..."
   sudo cp "$SCRIPT_DIR/plugins/dyson-pair-ui/credentials-generator-website.js" "$NPM_GLOBAL_MODULES/homebridge-dyson-pure-cool/src/credentials-generator-website.js"
@@ -631,6 +638,27 @@ function lookupMac(ip) {
     }
   };
   if (pIdx >= 0) cfg.platforms[pIdx] = pelotonBlock; else cfg.platforms.push(pelotonBlock);
+
+  // Merge MacBook Pro & Windows PC tiles in isolated Child Bridge (never modifies Alarmdotcom).
+  let cIdx = cfg.platforms.findIndex(p => p && p.platform === "ComputerControlPlatform");
+  const prevC = cIdx >= 0 ? cfg.platforms[cIdx] : null;
+  const computerBlock = {
+    name: prevC?.name || "Computers",
+    platform: "ComputerControlPlatform",
+    macbookName: prevC?.macbookName || "MacBook Pro",
+    windowsName: prevC?.windowsName || "Windows PC",
+    offAction: prevC?.offAction || "lock",
+    enableOccupancySensor: prevC?.enableOccupancySensor !== false,
+    pollInterval: prevC?.pollInterval || 15000,
+    pairingPort: prevC?.pairingPort || 48004,
+    ...(prevC || {}),
+    _bridge: prevC?._bridge || {
+      username: makeMac(),
+      port: crypto.randomInt(52001, 59000),
+      name: "Computers Bridge"
+    }
+  };
+  if (cIdx >= 0) cfg.platforms[cIdx] = computerBlock; else cfg.platforms.push(computerBlock);
 
   fs.writeFileSync(file, JSON.stringify(cfg, null, 4) + "\n", { mode: 0o600 });
 

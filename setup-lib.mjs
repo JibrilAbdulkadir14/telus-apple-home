@@ -10,6 +10,7 @@ export const SONY_BRAVIA_PLUGIN = 'homebridge-bravia-enhanced';
 export const DYSON_PLUGIN = 'homebridge-dyson-pure-cool';
 export const WHIRLPOOL_PLUGIN = 'homebridge-whirlpool-laundry';
 export const PELOTON_PLUGIN = 'homebridge-peloton-bike';
+export const COMPUTER_PLUGIN = 'homebridge-computer-control';
 export const FIREWALL_RULE_NAME = 'Homebridge (Node.js)';
 
 const VIRTUAL_NAME_PREFIX =
@@ -891,6 +892,31 @@ export function mergeSmartHomePlatforms(configObj, { discoveredSonyTvs = [], mak
     platforms[pelotonIdx] = pelotonBlock;
   } else {
     platforms.push(pelotonBlock);
+  }
+
+  // 5. MacBook Pro & Windows PC (ComputerControlPlatform) — isolated in its own Child Bridge.
+  let compIdx = platforms.findIndex(p => p && p.platform === 'ComputerControlPlatform');
+  const existingComp = compIdx >= 0 ? platforms[compIdx] : null;
+  const compBlock = {
+    name: existingComp?.name || 'Computers',
+    platform: 'ComputerControlPlatform',
+    macbookName: existingComp?.macbookName || 'MacBook Pro',
+    windowsName: existingComp?.windowsName || 'Windows PC',
+    offAction: existingComp?.offAction || 'lock',
+    enableOccupancySensor: existingComp?.enableOccupancySensor !== false,
+    pollInterval: existingComp?.pollInterval || 15000,
+    pairingPort: existingComp?.pairingPort || 48004,
+    ...(existingComp || {}),
+    _bridge: existingComp?._bridge || {
+      username: makeMac(),
+      port: makePort(),
+      name: 'Computers Bridge'
+    }
+  };
+  if (compIdx >= 0) {
+    platforms[compIdx] = compBlock;
+  } else {
+    platforms.push(compBlock);
   }
 
   return {

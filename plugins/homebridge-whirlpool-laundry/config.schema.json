@@ -2,8 +2,8 @@
   "pluginAlias": "WhirlpoolLaundryPlatform",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "Connects **Whirlpool**, **Maytag**, and **KitchenAid** smart Wi-Fi Washers & Dryers (both 6th Sense Cloud and AWS IoT models) into Apple Home. Open **`http://localhost:48001/pair`** on this computer to sign in and pair your appliances—credentials are encrypted locally and never stored in `config.json`.",
-  "footerDisplay": "Bound strictly to `127.0.0.1` (localhost) so pairing is only reachable while signed in on this computer.",
+  "headerDisplay": "Connects **Whirlpool**, **Maytag**, and **KitchenAid** smart Wi-Fi Washers & Dryers (both 6th Sense Cloud and AWS IoT models) into Apple Home. Configure your account below, or leave Email/Password blank on desktop installs and open **`http://localhost:48001/pair`** so credentials stay exclusively inside the encrypted AES-256-GCM vault.",
+  "footerDisplay": "Supports Child Bridge isolation, live cycle countdown timers, Door Open/Closed sensors, Cycle Complete alerts, and Dryer Drum Light.",
   "schema": {
     "type": "object",
     "properties": {
@@ -31,6 +31,20 @@
           { "title": "North America (Canada & United States)", "enum": ["US"] },
           { "title": "Europe (EU / UK)", "enum": ["EU"] }
         ]
+      },
+      "email": {
+        "title": "Account Email (Optional — or pair via localhost UI)",
+        "type": "string",
+        "placeholder": "name@example.com",
+        "description": "Optional for headless Homebridge servers. On desktop/laptop installs, leave blank and sign in at http://localhost:48001/pair so credentials are never stored in config.json."
+      },
+      "password": {
+        "title": "Account Password (Optional — or pair via localhost UI)",
+        "type": "string",
+        "x-schema-form": {
+          "type": "password"
+        },
+        "description": "Imported into the local AES-256-GCM encrypted session vault on startup when provided."
       },
       "pairingPort": {
         "title": "Localhost Pairing Portal Port",

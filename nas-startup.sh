@@ -40,8 +40,8 @@ if [ -f "${NODE_MODULES_DIR}/ffmpeg-for-homebridge/install.js" ] && [ ! -f "${NO
   (cd "${NODE_MODULES_DIR}/ffmpeg-for-homebridge" && node install.js) || true
 fi
 
-# 2. Copy bundled Whirlpool Laundry & Peloton Bike plugins into /homebridge/node_modules
-for bundled in homebridge-whirlpool-laundry homebridge-peloton-bike; do
+# 2. Copy bundled Whirlpool Laundry, Peloton Bike & Computer Control plugins into /homebridge/node_modules
+for bundled in homebridge-whirlpool-laundry homebridge-peloton-bike homebridge-computer-control; do
   if [ -d "${REPO_DIR}/plugins/${bundled}" ]; then
     rm -rf "${NODE_MODULES_DIR}/${bundled}"
     cp -R "${REPO_DIR}/plugins/${bundled}" "${NODE_MODULES_DIR}/${bundled}"

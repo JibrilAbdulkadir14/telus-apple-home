@@ -83,6 +83,7 @@ class StatusInspectorTests(unittest.TestCase):
                         {"context": {"name": "Outdoor Camera 1", "model": "ADC-V723", "isDoorbell": False, "cameraType": "default"}},
                         {"context": {"name": "Outdoor Camera 2", "model": "ADC-V722W", "isDoorbell": False, "cameraType": "default"}},
                         {"context": {"name": "Video Doorbell", "model": "ADC-VDB105", "isDoorbell": True, "cameraType": "default"}},
+                        {"context": {"name": "Front Doorbell HD", "model": "ADC-VDB750", "isDoorbell": True, "cameraType": "default"}},
                     ]
                 ),
                 encoding="utf-8",
@@ -121,10 +122,12 @@ class StatusInspectorTests(unittest.TestCase):
             self.assertNotIn("SECRET_PELO", rendered)
             self.assertTrue(report.appliances is not None and report.appliances.whirlpool_paired)
             self.assertTrue(report.appliances is not None and report.appliances.peloton_paired)
-            self.assertEqual(len(report.appliances.cameras if report.appliances else []), 3)
+            self.assertEqual(len(report.appliances.cameras if report.appliances else []), 4)
             self.assertIn("ADC-V723", rendered)
             self.assertIn("ADC-V722W", rendered)
             self.assertIn("ADC-VDB105", rendered)
+            self.assertIn("ADC-VDB750", rendered)
+            self.assertIn("Native Janus WebRTC Live Doorbell Video", rendered)
             self.assertEqual(len(report.endpoints), 5)
             self.assertTrue(report.endpoints[1].is_child_bridge)
             self.assertEqual(report.endpoints[1].port, 53101)

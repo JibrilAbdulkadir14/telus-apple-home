@@ -57,6 +57,11 @@ PORTAL_LINKS: tuple[tuple[str, str, str], ...] = (
         "Sign in with Peloton email/password (or SSO token) to enable active ride & Dyson cooldown sensors.",
     ),
     (
+        "MacBook Pro & Windows PC Tiles",
+        "http://localhost:48004/pair",
+        "Auto-discovered Awake/Asleep tiles, Occupancy Sensors, Wake-on-LAN & Lock/Sleep controls.",
+    ),
+    (
         "Encrypted MacBook <-> Windows <-> NAS Sync",
         "http://localhost:48002/pair",
         "View or pair your 256-bit HBSYNC1-... key so new devices map across machines automatically.",

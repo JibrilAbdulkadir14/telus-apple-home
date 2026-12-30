@@ -2,8 +2,8 @@
   "pluginAlias": "PelotonBikePlatform",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "Connects your **Peloton Bike** into Apple Home so rides automatically trigger fans (like your Dyson), lights, and post-ride scenes. Open **`http://localhost:48003/pair`** on this computer to sign in—tokens are encrypted locally with AES-256-GCM and never stored in `config.json`.",
-  "footerDisplay": "Bound strictly to `127.0.0.1` (localhost) so the pairing portal is only reachable while signed in on this computer.",
+  "headerDisplay": "Connects your **Peloton Bike** into Apple Home so rides automatically trigger fans (like Dyson), lights, and post-ride scenes. Configure your account below, or leave credentials blank on desktop installs and sign in at **`http://localhost:48003/pair`** so tokens stay exclusively inside the encrypted AES-256-GCM vault.",
+  "footerDisplay": "Supports Child Bridge isolation, Auth0 PKCE token refresh, Post-Ride Fan Cooldown hold, and Ride Complete alerts.",
   "schema": {
     "type": "object",
     "properties": {
@@ -12,6 +12,33 @@
         "type": "string",
         "default": "Peloton Bike",
         "required": true
+      },
+      "username": {
+        "title": "Peloton Email / Username (Optional — or pair via localhost UI)",
+        "type": "string",
+        "placeholder": "rider@example.com",
+        "description": "Optional for headless Homebridge servers. On desktop/laptop installs, leave blank and sign in at http://localhost:48003/pair."
+      },
+      "password": {
+        "title": "Peloton Password (Optional)",
+        "type": "string",
+        "x-schema-form": {
+          "type": "password"
+        }
+      },
+      "accessToken": {
+        "title": "Bearer Access Token (Optional — for SSO / MFA accounts)",
+        "type": "string",
+        "x-schema-form": {
+          "type": "password"
+        }
+      },
+      "refreshToken": {
+        "title": "Auth0 Refresh Token (Optional — enables auto-renewal)",
+        "type": "string",
+        "x-schema-form": {
+          "type": "password"
+        }
       },
       "pairingPort": {
         "title": "Localhost Pairing Portal Port",

@@ -279,7 +279,8 @@ function getPlatformKey(p) {
     'BraviaOSPlatform',
     'DysonPureCoolPlatform',
     'WhirlpoolLaundryPlatform',
-    'PelotonBikePlatform'
+    'PelotonBikePlatform',
+    'ComputerControlPlatform'
   ]);
   if (singletons.has(plat)) return `plat:${plat}`;
   return `plat:${plat}:${String(p.name || '').trim().toLowerCase()}`;

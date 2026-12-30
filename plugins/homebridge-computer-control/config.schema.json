@@ -1,0 +1,76 @@
+{
+  "pluginAlias": "ComputerControlPlatform",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Exposes your **MacBook Pro** and **Windows PC** as live tiles in **Apple Home**—auto-discovering IPs & MAC addresses from your local network, Standby Valve, and LAN Sync state. View live status or test Wake-on-LAN at **`http://localhost:48004/pair`**.",
+  "footerDisplay": "Tapping ON sends Wake-on-LAN; tapping OFF on the local host performs your chosen Off Action (Lock Screen by default so background Homebridge stays running).",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Platform Name",
+        "type": "string",
+        "default": "Computers",
+        "required": true
+      },
+      "macbookName": {
+        "title": "MacBook Tile Name",
+        "type": "string",
+        "default": "MacBook Pro"
+      },
+      "macbookIp": {
+        "title": "MacBook IPv4 Address (Optional — auto-discovered)",
+        "type": "string",
+        "placeholder": "192.168.10.20"
+      },
+      "macbookMac": {
+        "title": "MacBook MAC Address for Wake-on-LAN (Optional — auto-discovered)",
+        "type": "string",
+        "placeholder": "AA:BB:CC:DD:EE:FF"
+      },
+      "windowsName": {
+        "title": "Windows PC Tile Name",
+        "type": "string",
+        "default": "Windows PC"
+      },
+      "windowsIp": {
+        "title": "Windows PC IPv4 Address (Optional — auto-discovered)",
+        "type": "string",
+        "placeholder": "192.168.10.21"
+      },
+      "windowsMac": {
+        "title": "Windows PC MAC Address for Wake-on-LAN (Optional — auto-discovered)",
+        "type": "string",
+        "placeholder": "11:22:33:44:55:66"
+      },
+      "offAction": {
+        "title": "When Tapping OFF on the Active Computer",
+        "type": "string",
+        "default": "lock",
+        "oneOf": [
+          { "title": "Lock Screen / Sleep Display (Safe — keeps Homebridge running)", "enum": ["lock"] },
+          { "title": "Sleep Computer", "enum": ["sleep"] },
+          { "title": "Status + Wake-on-LAN Only (Ignore OFF tap)", "enum": ["none"] }
+        ]
+      },
+      "enableOccupancySensor": {
+        "title": "Expose Companion Occupancy Sensors (for Desk/Fan Automations)",
+        "type": "boolean",
+        "default": true
+      },
+      "pollInterval": {
+        "title": "Status Poll Interval (ms)",
+        "type": "integer",
+        "default": 15000,
+        "minimum": 5000
+      },
+      "pairingPort": {
+        "title": "Localhost Status & Config Portal Port",
+        "type": "integer",
+        "default": 48004,
+        "minimum": 1024,
+        "maximum": 65535
+      }
+    }
+  }
+}

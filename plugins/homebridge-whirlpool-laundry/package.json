@@ -2,9 +2,18 @@
   "name": "homebridge-whirlpool-laundry",
   "displayName": "Whirlpool Smart Laundry",
   "version": "1.0.0",
-  "description": "Homebridge plugin for Whirlpool, Maytag, and KitchenAid smart washers and dryers with a localhost-only pairing web UI.",
+  "description": "Homebridge dynamic platform plugin for Whirlpool, Maytag, and KitchenAid smart Wi-Fi washers and dryers (6th Sense Cloud & AWS IoT) with AES-256-GCM vault and Homebridge UI settings.",
+  "author": "homebridge-whirlpool-laundry contributors",
   "license": "MIT",
   "main": "index.js",
+  "files": [
+    "index.js",
+    "config.schema.json",
+    "lib/",
+    "web/",
+    "README.md",
+    "LICENSE"
+  ],
   "keywords": [
     "homebridge-plugin",
     "whirlpool",
@@ -12,8 +21,12 @@
     "kitchenaid",
     "washer",
     "dryer",
-    "laundry"
+    "laundry",
+    "homekit"
   ],
+  "dependencies": {
+    "mqtt": "^5.10.4"
+  },
   "engines": {
     "node": ">=20.0.0",
     "homebridge": "^1.6.0 || ^2.0.0-beta.0 || ^2.0.0"

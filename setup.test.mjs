@@ -306,6 +306,11 @@ test('mergeSmartHomePlatforms isolates Sony TVs and Dyson in separate Child Brid
   assert.equal(peloton1.pairingPort, 48003);
   assert.equal(peloton1.cooldownMinutes, 2);
 
+  const comp1 = merged1.platforms.find(p => p.platform === 'ComputerControlPlatform');
+  assert.equal(comp1._bridge.name, 'Computers Bridge');
+  assert.equal(comp1.pairingPort, 48004);
+  assert.equal(comp1.offAction, 'lock');
+
   // Second run when a 2nd Sony TV is powered on merges cleanly with unique serverPort 8998 and keeps Child Bridge IDs.
   const merged2 = mergeSmartHomePlatforms(merged1, {
     discoveredSonyTvs: [
@@ -1120,6 +1125,77 @@ test('TELUS native Janus WebRTC & snapshot CameraStreamingDelegate builds loopba
   assert.equal(prepResp.video.ssrc, 12345678);
   assert.ok(prepResp.video.port > 0);
   delegate.handleStreamRequest({ sessionID: 'sess-1', type: 'stop' }, () => {});
+});
+
+test('MacBook Pro & Windows PC plugin auto-discovers peers, builds Wake-on-LAN packets, and bundled plugins meet Homebridge Verified schema standards', async () => {
+  const {
+    ComputerManager,
+    buildWakeOnLanPacket
+  } = require('./plugins/homebridge-computer-control/lib/computer-manager.js');
+  const {
+    isLoopbackHostHeader: isCompLoopback,
+    isAllowedOrigin: isCompOrigin
+  } = require('./plugins/homebridge-computer-control/index.js');
+
+  const wolPkt = buildWakeOnLanPacket('AA:BB:CC:11:22:33');
+  assert.equal(wolPkt.length, 102);
+  assert.equal(wolPkt.subarray(0, 6).toString('hex'), 'ffffffffffff');
+  assert.equal(wolPkt.subarray(6, 12).toString('hex'), 'aabbcc112233');
+  assert.equal(isCompLoopback('localhost:48004', 48004), true);
+  assert.equal(isCompLoopback('192.168.10.50:48004', 48004), false);
+  assert.equal(isCompOrigin('http://localhost:48004', 48004), true);
+  assert.equal(isCompOrigin('https://evil.example', 48004), false);
+
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'computer-mgr-test-'));
+  try {
+    await writeFile(path.join(tmpDir, 'macbook-valve.json'), JSON.stringify({
+      lastKnownMacIp: '192.168.10.20',
+      lastSeenAt: '2026-12-30T12:00:00Z'
+    }));
+
+    let wolSent = null;
+    let offCalled = null;
+    const mgr = new ComputerManager({
+      storageDir: tmpDir,
+      persistDir: path.join(tmpDir, 'plugin-persist', 'homebridge-computer-control'),
+      platform: 'win32',
+      netFn: () => ({
+        'Wi-Fi': [{ family: 'IPv4', internal: false, address: '192.168.10.21', netmask: '255.255.255.0', mac: '11:22:33:44:55:66' }]
+      }),
+      probeFn: async ip => ip === '192.168.10.20' ? false : true,
+      arpFn: ip => ip === '192.168.10.20' ? 'AA:BB:CC:DD:EE:FF' : '',
+      wolFn: async (mac, bcast) => { wolSent = { mac, bcast }; return true; },
+      offActionFn: (action, plat) => { offCalled = { action, plat }; return true; },
+      log: { info() {}, warn() {}, debug() {} }
+    });
+
+    const list = await mgr.refreshStates();
+    const mac = list.find(c => c.id === 'macbook');
+    const win = list.find(c => c.id === 'windows');
+    assert.equal(mac.ip, '192.168.10.20');
+    assert.equal(mac.mac, 'AA:BB:CC:DD:EE:FF');
+    assert.equal(mac.online, false);
+    assert.equal(win.ip, '192.168.10.21');
+    assert.equal(win.mac, '11:22:33:44:55:66');
+    assert.equal(win.online, true);
+
+    await mgr.setDesiredPowerState('macbook', true);
+    assert.deepEqual(wolSent, { mac: 'AA:BB:CC:DD:EE:FF', bcast: '192.168.10.255' });
+
+    await mgr.setDesiredPowerState('windows', false);
+    assert.deepEqual(offCalled, { action: 'lock', plat: 'win32' });
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+
+  for (const pluginDir of ['homebridge-whirlpool-laundry', 'homebridge-peloton-bike', 'homebridge-computer-control']) {
+    const pkg = JSON.parse(await readFile(path.join(REPO_DIR, 'plugins', pluginDir, 'package.json'), 'utf8'));
+    const schema = JSON.parse(await readFile(path.join(REPO_DIR, 'plugins', pluginDir, 'config.schema.json'), 'utf8'));
+    assert.ok(pkg.keywords.includes('homebridge-plugin'));
+    assert.ok(pkg.displayName && pkg.engines?.homebridge && pkg.engines?.node);
+    assert.equal(schema.pluginType, 'platform');
+    assert.ok(schema.pluginAlias && schema.schema?.properties?.name);
+  }
 });
 
 test('repository files stay strictly generic without personal emails, credentials, or device MACs', async () => {

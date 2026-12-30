@@ -84,6 +84,19 @@ class WhirlpoolLaundryPlatform {
   }
 
   async _boot() {
+    if (!this.client.hasCredentials() && this.config.email && this.config.password) {
+      try {
+        await this.client.authenticateWithCredentials({
+          email: this.config.email,
+          password: this.config.password,
+          brand: this.config.brand,
+          region: this.config.region
+        });
+      } catch (err) {
+        this.log.warn(`[Whirlpool] Configured credentials sign-in warning (${err.message || err}).`);
+      }
+    }
+
     if (this.client.hasCredentials()) {
       try {
         const list = await this.client.discoverAppliances();
@@ -93,7 +106,7 @@ class WhirlpoolLaundryPlatform {
         this.log.warn(`[Whirlpool] Could not connect on startup (${err.message || err}). Visit http://localhost:${this.pairingPort}/pair on this computer if re-pairing is needed.`);
       }
     } else {
-      this.log.info(`[Whirlpool] Pairing required — open http://localhost:${this.pairingPort}/pair on this computer to sign in and pair your Washer & Dryer.`);
+      this.log.info(`[Whirlpool] Pairing required — configure credentials in Homebridge UI Settings or open http://localhost:${this.pairingPort}/pair on this computer to pair your Washer & Dryer.`);
     }
 
     this.pollTimer = setInterval(() => {
@@ -221,6 +234,22 @@ class WhirlpoolLaundryPlatform {
         this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
       } else {
         this.api.updatePlatformAccessories([accessory]);
+      }
+    }
+
+    if (this.client.appliances.size > 0) {
+      const stale = [];
+      for (const [uuid, acc] of this.cachedAccessories.entries()) {
+        if (!activeUuids.has(uuid)) {
+          stale.push(acc);
+          this.cachedAccessories.delete(uuid);
+        }
+      }
+      if (stale.length > 0) {
+        try {
+          this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, stale);
+          this.log.info(`[Whirlpool] Pruned ${stale.length} removed appliance accessory(ies) from Apple Home.`);
+        } catch {}
       }
     }
   }
