@@ -651,19 +651,29 @@ class PelotonAdbController {
     const app = PELOTON_APPS.find(a => a.id === appId);
     if (!app) throw new Error(`Unknown Peloton app: ${appId}`);
 
-    const wake = 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard >/dev/null 2>&1 || true';
-    if (app.website) {
-      const result = await this.runShell(
-        `${wake}; am start -W -a android.intent.action.VIEW -d "${app.website}" 2>&1`,
-        8000
-      );
-      if (/\b(error|exception|unable to resolve)\b/i.test(result)) {
-        throw new Error(`Peloton could not open ${app.name}: ${result.trim()}`);
+    if (app.website || app.id === 'netflix') {
+      await this.setScreenPower(true);
+      await this.runShell('wm dismiss-keyguard >/dev/null 2>&1 || true', 5000);
+
+      const commands = app.website
+        ? [`am start -W -a android.intent.action.VIEW -d "${app.website}"`]
+        : app.packages.map(pkg =>
+          `am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p ${pkg}`
+        );
+      const failures = [];
+      for (const command of commands) {
+        const output = await this.runShell(`${command} 2>&1; printf '\\nHomebridge launch exit: %s\\n' "$?"`, 12000);
+        const result = output.replace(/\s*Homebridge launch exit: \d+\s*$/, '').trim();
+        if (/Homebridge launch exit: 0\s*$/.test(output) &&
+            /(?:^|\n)(?:Status: ok|Warning: Activity not started)/i.test(result) &&
+            !/(?:^|\n)\s*(?:Error\b|Exception\b|Status: timeout)/i.test(result)) {
+          this.activeAppId = app.id;
+          try { this.saveConfig({}); } catch {}
+          return app;
+        }
+        failures.push(result || 'Android returned no launch status');
       }
-      this.screenAwake = true;
-      this.activeAppId = app.id;
-      try { this.saveConfig({}); } catch {}
-      return app;
+      throw new Error(`Peloton could not open ${app.name}: ${failures.join(' / ')}`);
     }
 
     if (!this.installedPackages.size) {
