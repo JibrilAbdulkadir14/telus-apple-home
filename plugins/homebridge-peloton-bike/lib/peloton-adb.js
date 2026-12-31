@@ -403,9 +403,18 @@ class PelotonAdbController {
     }
 
     const endpoint = `${this.host}:${this.port}`;
-    await execFileAsync(adb, ['connect', endpoint], {
-      timeout: authTimeoutMs, windowsHide: true, signal
-    });
+    const connectionOptions = {
+      timeout: authTimeoutMs, windowsHide: true, signal, encoding: 'utf8'
+    };
+    const connection = await execFileAsync(adb, ['connect', endpoint], connectionOptions);
+    try {
+      const { stdout } = await execFileAsync(adb, ['-s', endpoint, 'get-state'], connectionOptions);
+      if (stdout.trim() !== 'device') throw new Error(stdout.trim());
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const detail = connection.stdout.trim() || error.message;
+      throw new Error(`Peloton ADB is unavailable at ${endpoint}. Check the current IP address & Port on the tablet's Wireless debugging page and reconnect. ADB: ${detail}`);
+    }
     const separator = serviceStr.indexOf(':');
     const subcommand = serviceStr.startsWith('exec:') ? 'exec-out' : 'shell';
     const args = ['-s', endpoint, subcommand, serviceStr.slice(separator + 1)];
@@ -442,11 +451,20 @@ class PelotonAdbController {
     // Android Wireless debugging uses a paired TLS session on its assigned port.
     // Port 5555 is the plugin's existing USB-enabled TCP mode.
     if (this.port !== 5555) {
-      const output = await this._openPlatformToolsStream(serviceStr, authTimeoutMs, streamTimeoutMs, onData, signal);
-      this.online = true;
-      this.authorized = true;
-      this.lastError = null;
-      return output;
+      try {
+        const output = await this._openPlatformToolsStream(serviceStr, authTimeoutMs, streamTimeoutMs, onData, signal);
+        this.online = true;
+        this.authorized = true;
+        this.lastError = null;
+        return output;
+      } catch (error) {
+        if (!signal?.aborted && /ADB is unavailable|adb: device .*not found|device offline/i.test(error.message)) {
+          this.online = false;
+          this.authorized = false;
+          this.lastError = error.message;
+        }
+        throw error;
+      }
     }
 
     const keys = this.keyStore.getOrCreateKeyPair();
