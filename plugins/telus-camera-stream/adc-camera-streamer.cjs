@@ -8,7 +8,8 @@ const path = require('node:path');
 
 const LIVE_HIGHEST_URL = 'https://www.alarm.com/web/api/video/liveVideoHighestResSources/';
 const LIVE_STANDARD_URL = 'https://www.alarm.com/web/api/video/liveVideoSources/';
-const SNAPSHOT_TTL_MS = 10_000;
+const SNAPSHOT_TTL_MS = 25_000;
+const SNAPSHOT_FAST_DEADLINE_MS = 2_200;
 const MAX_STREAM_DURATION_MS = 5 * 60_000; // Safety cap to protect Alarm.com concurrent stream limits
 const JANUS_STEP_TIMEOUT_MS = 7_500;
 const WEBRTC_FIRST_RTP_TIMEOUT_MS = 5_500;
@@ -574,6 +575,11 @@ class AdcCameraStreamingDelegate {
       }
     };
     this.controller = new CameraController(options);
+    const warmTimer = setTimeout(() => {
+      try { generateFallbackJpeg(this.ffmpegBin); } catch {}
+      this._fetchLatestSnapshotBuffer(false).catch(() => {});
+    }, 1500);
+    if (typeof warmTimer.unref === 'function') warmTimer.unref();
     return this.controller;
   }
 
@@ -617,9 +623,36 @@ class AdcCameraStreamingDelegate {
   }
 
   handleSnapshotRequest(_request, callback) {
+    const now = Date.now();
+    if (this.snapshotCache.buf && (now - this.snapshotCache.fetchedAt) < SNAPSHOT_TTL_MS) {
+      callback(null, this.snapshotCache.buf);
+      return;
+    }
+
+    let settled = false;
+    const finish = (buf) => {
+      if (settled) return;
+      settled = true;
+      const out = (buf && buf.length > 0)
+        ? buf
+        : (this.snapshotCache.buf || generateFallbackJpeg(this.ffmpegBin));
+      callback(null, out);
+    };
+
+    const timer = setTimeout(() => {
+      finish(this.snapshotCache.buf);
+    }, SNAPSHOT_FAST_DEADLINE_MS);
+    if (typeof timer.unref === 'function') timer.unref();
+
     this._fetchLatestSnapshotBuffer(false)
-      .then(buf => callback(null, buf))
-      .catch(() => callback(null, generateFallbackJpeg(this.ffmpegBin)));
+      .then(buf => {
+        clearTimeout(timer);
+        finish(buf);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        finish(this.snapshotCache.buf);
+      });
   }
 
   async prepareStream(request, callback) {
