@@ -97,17 +97,29 @@ function resolveFfmpegBinary() {
     '/opt/homebrew/lib/node_modules',
     '/usr/local/lib/node_modules'
   );
-  for (const r of roots) {
+  const executable = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const candidates = [];
+  for (const root of [...roots, ...require.resolve.paths('ffmpeg-for-homebridge')]) {
+    const packagePath = path.join(root, 'ffmpeg-for-homebridge');
     try {
-      const mod = require(path.join(r, 'ffmpeg-for-homebridge'));
-      if (typeof mod === 'string' && mod && fs.existsSync(mod)) return mod;
+      const exported = require(packagePath);
+      if (typeof exported === 'string') candidates.push(exported);
+    } catch {}
+    candidates.push(path.join(packagePath, executable));
+  }
+  candidates.push(...(process.env.PATH || '').split(path.delimiter).filter(Boolean)
+    .map(directory => path.join(directory, executable)));
+  if (process.platform === 'darwin') {
+    candidates.push('/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg');
+  }
+  for (const candidate of candidates) {
+    try {
+      if (!fs.statSync(candidate).isFile()) continue;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
     } catch {}
   }
-  try {
-    const mod = require('ffmpeg-for-homebridge');
-    if (typeof mod === 'string' && mod && fs.existsSync(mod)) return mod;
-  } catch {}
-  return process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  return executable;
 }
 
 function resolveSystemAdbBinary() {
