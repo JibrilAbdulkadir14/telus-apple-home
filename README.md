@@ -194,6 +194,22 @@ python3 status.py
 - **Alarm.com login rejected (`No afg cookie`) on TELUS:** Create a dedicated secondary login (`Full Control`) in `https://www.alarm.com` -> **Users > Manage Logins > + Add a Login** rather than using a My TELUS SSO login; see [pair-qolsys.md](pair-qolsys.md).
 - **Front Doorbell (`ADC-VDB105` -> `ADC-VDB750`) live video:** Legacy SkyBell `ADC-VDB105` firmware blocks cloud WebRTC and local RTSP even on Alarm.com's own website (restricted to the mobile app), so `ADC-VDB105` provides doorbell chimes, motion alerts, and snapshot popups only. **To get full live Front Doorbell video natively in Apple Home, change the SkyBell camera to the `ADC-VDB750` Doorbell Camera**—`adc-camera-streamer.cjs` automatically enables full Janus WebRTC live video and Apple TV / iPhone Picture-in-Picture popups for `ADC-VDB750` (see [cameras.md](cameras.md)).
 
+### Peloton Live Screen on macOS
+
+If Homebridge logs `FFmpeg could not start: spawn ffmpeg ENOENT` when you open Peloton Live Screen, install FFmpeg on the Mac that runs Homebridge. This uses a temporary npm project and cache, which also avoids permission errors from a root-owned `~/.npm` cache.
+
+```bash
+tmp="$(mktemp -d)" &&
+printf '%s\n' '{"private":true,"allowScripts":{"ffmpeg-static":true}}' > "$tmp/package.json" &&
+npm install --prefix "$tmp" --cache "$tmp/npm-cache" ffmpeg-static &&
+"$tmp/node_modules/ffmpeg-static/ffmpeg" -version &&
+sudo install -d /usr/local/bin &&
+sudo install -m 755 "$tmp/node_modules/ffmpeg-static/ffmpeg" /usr/local/bin/ffmpeg &&
+sudo hb-service restart
+```
+
+After Homebridge restarts, wake the bike and open the existing **Peloton Live Screen** tile in Apple Home.
+
 ---
 
 ## Repository Files & Validation
