@@ -51,23 +51,16 @@ const PELOTON_APPS = [
     inputId: 3,
     name: 'Disney+',
     tileName: 'Peloton Disney+',
-    packages: ['com.disney.disneyplus', 'com.bamtechmedia.dominguez'],
-    fallbackKeycode: '',
-    fallbackUrl: 'https://www.disneyplus.com/home'
+    packages: [],
+    website: 'https://www.disneyplus.com/'
   },
   {
     id: 'youtube',
     inputId: 4,
     name: 'YouTube',
     tileName: 'Peloton YouTube',
-    packages: [
-      'com.google.android.youtube',
-      'com.google.android.youtube.tv',
-      'com.liskovsoft.smarttubetv.beta',
-      'org.schabi.newpipe'
-    ],
-    fallbackKeycode: '',
-    fallbackUrl: 'https://m.youtube.com'
+    packages: [],
+    website: 'https://www.youtube.com/'
   }
 ];
 
@@ -658,6 +651,21 @@ class PelotonAdbController {
     const app = PELOTON_APPS.find(a => a.id === appId);
     if (!app) throw new Error(`Unknown Peloton app: ${appId}`);
 
+    const wake = 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard >/dev/null 2>&1 || true';
+    if (app.website) {
+      const result = await this.runShell(
+        `${wake}; am start -W -a android.intent.action.VIEW -d "${app.website}" 2>&1`,
+        8000
+      );
+      if (/\b(error|exception|unable to resolve)\b/i.test(result)) {
+        throw new Error(`Peloton could not open ${app.name}: ${result.trim()}`);
+      }
+      this.screenAwake = true;
+      this.activeAppId = app.id;
+      try { this.saveConfig({}); } catch {}
+      return app;
+    }
+
     if (!this.installedPackages.size) {
       try { await this.refreshScreenStatus(); } catch {}
     }
@@ -668,9 +676,9 @@ class PelotonAdbController {
     if (this.installedPackages.size === 0 || this.installedPackages.has(matchedPkg)) {
       cmds.push(`monkey -p ${matchedPkg} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1`);
       if (app.fallbackUrl) {
-        cmds.push(`|| am start -a android.intent.action.VIEW -d "${app.fallbackUrl}" >/dev/null 2>&1`);
+        cmds[cmds.length - 1] += ` || am start -a android.intent.action.VIEW -d "${app.fallbackUrl}" >/dev/null 2>&1`;
       } else if (app.fallbackKeycode) {
-        cmds.push(`|| input keyevent ${app.fallbackKeycode}`);
+        cmds[cmds.length - 1] += ` || input keyevent ${app.fallbackKeycode}`;
       }
     } else if (app.fallbackUrl) {
       cmds.push(`am start -a android.intent.action.VIEW -d "${app.fallbackUrl}" >/dev/null 2>&1`);
