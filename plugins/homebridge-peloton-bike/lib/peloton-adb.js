@@ -44,7 +44,7 @@ const PELOTON_APPS = [
     tileName: 'Peloton Netflix',
     packages: ['com.netflix.mediaclient', 'com.netflix.ninja'],
     fallbackKeycode: '',
-    fallbackUrl: 'https://www.netflix.com/browse'
+    fallbackUrl: ''
   },
   {
     id: 'disney',
@@ -52,7 +52,7 @@ const PELOTON_APPS = [
     name: 'Disney+',
     tileName: 'Peloton Disney+',
     packages: [],
-    website: 'https://www.disneyplus.com/'
+    websiteLabel: 'disneyplus.com'
   },
   {
     id: 'youtube',
@@ -60,7 +60,7 @@ const PELOTON_APPS = [
     name: 'YouTube',
     tileName: 'Peloton YouTube',
     packages: [],
-    website: 'https://www.youtube.com/'
+    websiteLabel: 'youtube.com'
   }
 ];
 
@@ -318,6 +318,7 @@ class PelotonAdbController {
     this.activeAppId = 'peloton';
     this.installedPackages = new Set();
     this.lastError = null;
+    this.entertainmentProfile = '';
     this._loadConfig();
   }
 
@@ -328,6 +329,7 @@ class PelotonAdbController {
         if (j && typeof j === 'object') {
           if (!this.host && isValidLanHost(j.host, this.allowLoopback)) this.host = String(j.host).trim();
           if (Number(j.port) >= 1 && Number(j.port) <= 65535) this.port = Number(j.port);
+          this.entertainmentProfile = typeof j.entertainmentProfile === 'string' ? j.entertainmentProfile.trim() : '';
           if (typeof j.activeAppId === 'string' && PELOTON_APPS.some(a => a.id === j.activeAppId)) {
             this.activeAppId = j.activeAppId;
           }
@@ -358,6 +360,7 @@ class PelotonAdbController {
       host: this.host,
       port: this.port,
       activeAppId: this.activeAppId,
+      entertainmentProfile: this.entertainmentProfile,
       updatedAt: new Date().toISOString()
     }, null, 2) + '\n', { mode: 0o600 });
     fs.renameSync(tmp, this.configPath);
@@ -647,19 +650,62 @@ class PelotonAdbController {
     return this.screenAwake;
   }
 
+  async readEntertainmentScreen() {
+    const xml = await this.runShell(
+      'uiautomator dump /data/local/tmp/homebridge-peloton-ui.xml >/dev/null && cat /data/local/tmp/homebridge-peloton-ui.xml; rm -f /data/local/tmp/homebridge-peloton-ui.xml',
+      6000
+    );
+    if (!xml.includes('<hierarchy')) throw new Error('Could not read Peloton screen controls.');
+    return Array.from(xml.matchAll(/<node\b[^>]*>/g), ([node]) => {
+      const labels = Array.from(
+        node.matchAll(/\b(?:text|content-desc)="([^"]*)"/g),
+        ([, label]) => label.trim().toLowerCase()
+      );
+      const bounds = node.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+      return { labels, bounds };
+    });
+  }
+
+  async launchEntertainment(app) {
+    this._loadConfig();
+    await this.runShell('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard >/dev/null 2>&1 || true');
+    const requestedLabels = [app.name.toLowerCase(), app.websiteLabel].filter(Boolean);
+    const tap = async (nodes, labels) => {
+      const control = nodes.find(({ labels: nodeLabels, bounds }) =>
+        bounds && Number(bounds[3]) > Number(bounds[1]) && Number(bounds[4]) > Number(bounds[2]) &&
+        labels.some(label => nodeLabels.includes(label))
+      );
+      if (!control) return false;
+      const [, left, top, right, bottom] = control.bounds.map(Number);
+      await this.runShell(`input tap ${Math.floor((left + right) / 2)} ${Math.floor((top + bottom) / 2)}`);
+      return true;
+    };
+
+    const home = PELOTON_APPS.find(candidate => candidate.id === 'peloton');
+    await this.runShell(`monkey -p ${home.packages[0]} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || input keyevent KEYCODE_HOME`);
+    let nodes = await this.readEntertainmentScreen();
+    if (nodes.some(({ labels }) => labels.includes('manage profiles') || labels.includes('add or create profile'))) {
+      if (!this.entertainmentProfile || !await tap(nodes, [this.entertainmentProfile.toLowerCase()])) {
+        throw new Error('Select your profile on the Peloton or set entertainmentProfile to its exact name in adb-screen.json.');
+      }
+      nodes = await this.readEntertainmentScreen();
+    }
+    if (await tap(nodes, requestedLabels)) return;
+    if (!await tap(nodes, ['entertainment'])) {
+      throw new Error('Could not find Entertainment on the Peloton screen.');
+    }
+    nodes = await this.readEntertainmentScreen();
+    if (!await tap(nodes, requestedLabels)) {
+      throw new Error(`Could not find the ${app.name} tile in Peloton Entertainment.`);
+    }
+  }
+
   async launchApp(appId) {
     const app = PELOTON_APPS.find(a => a.id === appId);
     if (!app) throw new Error(`Unknown Peloton app: ${appId}`);
 
-    const wake = 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard >/dev/null 2>&1 || true';
-    if (app.website) {
-      const result = await this.runShell(
-        `${wake}; am start -W -a android.intent.action.VIEW -d "${app.website}" 2>&1`,
-        8000
-      );
-      if (/\b(error|exception|unable to resolve)\b/i.test(result)) {
-        throw new Error(`Peloton could not open ${app.name}: ${result.trim()}`);
-      }
+    if (app.id !== 'peloton') {
+      await this.launchEntertainment(app);
       this.screenAwake = true;
       this.activeAppId = app.id;
       try { this.saveConfig({}); } catch {}
