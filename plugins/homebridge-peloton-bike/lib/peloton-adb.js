@@ -1,11 +1,15 @@
 'use strict';
 
-const { execFileSync, spawn } = require('node:child_process');
+const { execFile, execFileSync, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const dgram = require('node:dgram');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
+const os = require('node:os');
+const { promisify } = require('node:util');
+
+const execFileAsync = promisify(execFile);
 
 const CMD_CNXN = 0x4e584e43;
 const CMD_AUTH = 0x48545541;
@@ -122,6 +126,7 @@ function resolveSystemAdbBinary() {
     }
     candidates.push('adb.exe');
   } else {
+    candidates.push(path.join(os.homedir(), '.local', 'bin', 'adb'));
     candidates.push('/opt/homebrew/bin/adb', '/usr/local/bin/adb', '/usr/bin/adb', 'adb');
   }
   for (const bin of candidates) {
@@ -398,10 +403,59 @@ class PelotonAdbController {
     return String(out || '').trim() || `Switched USB-connected Peloton tablet to TCP port ${port}.`;
   }
 
-  async _openAdbStream(serviceStr, { authTimeoutMs = 20_000, streamTimeoutMs = 10_000, onData = null } = {}) {
+  async _openPlatformToolsStream(serviceStr, authTimeoutMs, streamTimeoutMs, onData, signal) {
+    const adb = resolveSystemAdbBinary();
+    if (!adb) {
+      throw new Error('Install Google Android Platform-Tools on the Homebridge host and pair that host with Peloton Wireless debugging.');
+    }
+
+    const endpoint = `${this.host}:${this.port}`;
+    await execFileAsync(adb, ['connect', endpoint], {
+      timeout: authTimeoutMs, windowsHide: true, signal
+    });
+    const separator = serviceStr.indexOf(':');
+    const subcommand = serviceStr.startsWith('exec:') ? 'exec-out' : 'shell';
+    const args = ['-s', endpoint, subcommand, serviceStr.slice(separator + 1)];
+    const options = { timeout: streamTimeoutMs, windowsHide: true, signal };
+
+    if (!onData) {
+      const { stdout } = await execFileAsync(adb, args, {
+        ...options, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024
+      });
+      return stdout;
+    }
+
+    return new Promise((resolve, reject) => {
+      const deadline = AbortSignal.timeout(streamTimeoutMs);
+      const streamSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      const child = spawn(adb, args, {
+        windowsHide: true, signal: streamSignal, stdio: ['ignore', 'pipe', 'ignore']
+      });
+      child.stdout.on('data', chunk => {
+        if (!onData(chunk)) child.kill();
+      });
+      child.once('error', reject);
+      child.once('close', code => {
+        if (code === 0) resolve(Buffer.alloc(0));
+        else reject(new Error(`ADB screen capture ended (exit ${code}).`));
+      });
+    });
+  }
+
+  async _openAdbStream(serviceStr, { authTimeoutMs = 20_000, streamTimeoutMs = 10_000, onData = null, signal } = {}) {
     if (!this.isConfigured()) {
       throw new Error('Peloton tablet Wi-Fi IP is not configured yet (set it at http://localhost:48003/pair).');
     }
+    // Android Wireless debugging uses a paired TLS session on its assigned port.
+    // Port 5555 is the plugin's existing USB-enabled TCP mode.
+    if (this.port !== 5555) {
+      const output = await this._openPlatformToolsStream(serviceStr, authTimeoutMs, streamTimeoutMs, onData, signal);
+      this.online = true;
+      this.authorized = true;
+      this.lastError = null;
+      return output;
+    }
+
     const keys = this.keyStore.getOrCreateKeyPair();
 
     return new Promise((resolve, reject) => {
@@ -530,11 +584,13 @@ class PelotonAdbController {
 
   streamLiveH264ToWritable(writableStdin, maxDurationMs = 175_000) {
     let closed = false;
+    const abort = new AbortController();
     const promise = this._openAdbStream(
       'exec:screenrecord --bit-rate=2500000 --size=1280x720 --output-format=h264 -',
       {
         authTimeoutMs: 7000,
         streamTimeoutMs: maxDurationMs,
+        signal: abort.signal,
         onData: chunk => {
           if (closed || !writableStdin || !writableStdin.writable) return false;
           try { writableStdin.write(chunk); } catch { return false; }
@@ -547,6 +603,7 @@ class PelotonAdbController {
       promise,
       stop() {
         closed = true;
+        abort.abort();
       }
     };
   }
