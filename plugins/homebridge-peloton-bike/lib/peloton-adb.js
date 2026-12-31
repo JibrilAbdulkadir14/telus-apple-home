@@ -897,54 +897,98 @@ class PelotonScreenStreamingDelegate {
     this.ongoingSessions.set(sessionId, record);
 
     const configured = this.adb.isConfigured();
-    const inputArgs = configured
-      ? ['-probesize', '32768', '-analyzeduration', '200000', '-f', 'h264', '-i', 'pipe:0']
-      : ['-f', 'image2pipe', '-framerate', '2', '-i', 'pipe:0'];
-    const ff = spawn(this.ffmpegBin, [
-      '-hide_banner', '-loglevel', 'error', ...inputArgs, ...outArgs
-    ], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-    record.ffmpeg = ff;
+    const isCurrent = () => this.ongoingSessions.get(sessionId) === record;
 
-    let diagnostic = '';
-    ff.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-2000); });
-    ff.stdin.on('error', () => {});
-    const fail = message => {
-      if (this.ongoingSessions.get(sessionId) !== record) return;
-      this.log.warn(`[Peloton] Live stream: ${message}`);
-      this._stopSession(sessionId);
-    };
-    ff.once('error', error => fail(`FFmpeg could not start: ${error.message}`));
-    ff.once('close', code => {
-      const detail = diagnostic.replaceAll(srtpParams, '[redacted]').trim();
-      fail(`FFmpeg ended (exit ${code})${detail ? ': ' + detail : ''}`);
-    });
+    const startEncoder = (useSnapshots) => {
+      const inputArgs = useSnapshots
+        ? ['-probesize', '32768', '-analyzeduration', '200000', '-f', 'image2pipe', '-framerate', '2', '-vcodec', configured ? 'png' : 'mjpeg', '-i', 'pipe:0']
+        : ['-probesize', '32768', '-analyzeduration', '200000', '-f', 'h264', '-i', 'pipe:0'];
+      const ff = spawn(this.ffmpegBin, [
+        '-hide_banner', '-loglevel', 'error', '-stats_period', '0.25',
+        '-progress', 'pipe:1', ...inputArgs, ...outArgs
+      ], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      record.ffmpeg = ff;
+      let diagnostic = '';
+      const isActive = () => isCurrent() && record.ffmpeg === ff;
+      const fail = message => {
+        if (!isActive()) return;
+        this.log.warn(`[Peloton] Live stream: ${message}`);
+        this._stopSession(sessionId);
+      };
+      ff.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-2000); });
+      ff.stdin.on('error', () => {});
+      ff.once('error', error => fail(`FFmpeg could not start: ${error.message}`));
 
-    if (configured) {
-      record.adbStream = this.adb.streamLiveH264ToWritable(ff.stdin, 175_000);
-      record.adbStream.promise.then(
-        () => fail('ADB screen capture ended'),
-        error => fail(`ADB screen capture failed: ${error.message}`)
-      );
-      return;
-    }
+      let encodedVideo = false;
+      let progress = '';
+      ff.stdout.setEncoding('utf8');
+      ff.stdout.on('data', chunk => {
+        progress += chunk;
+        const lines = progress.split('\n');
+        progress = lines.pop();
+        if (lines.some(line => /^frame=\s*[1-9]/.test(line))) {
+          encodedVideo = true;
+          if (isActive()) clearTimeout(record.startupTimer);
+        }
+      });
 
-    const pushFrame = async () => {
-      if (!this.ongoingSessions.has(sessionId) || !ff.stdin.writable) return;
-      const frame = await this._getSnapshotBuffer();
-      if (frame.length) {
-        try { ff.stdin.write(frame); } catch {}
+      const fallback = reason => {
+        if (!isActive() || useSnapshots || encodedVideo) return false;
+        this.log.warn(`[Peloton] Live stream: ${reason}. Switching to screen snapshots.`);
+        clearTimeout(record.startupTimer);
+        record.adbStream?.stop();
+        record.adbStream = null;
+        ff.kill();
+        startEncoder(true);
+        return true;
+      };
+
+      ff.once('close', code => {
+        if (!isActive()) return;
+        const detail = diagnostic.replaceAll(srtpParams, '[redacted]').trim();
+        const message = `FFmpeg ended (exit ${code})${detail ? ': ' + detail : ''}`;
+        if (!fallback(message)) fail(message);
+      });
+
+      if (!useSnapshots) {
+        record.startupTimer = setTimeout(() => fallback('ADB video did not start in time'), 3000);
+        record.startupTimer.unref();
+        record.adbStream = this.adb.streamLiveH264ToWritable(ff.stdin, 175_000);
+        record.adbStream.promise.then(
+          () => { if (!fallback('ADB screen recording ended')) fail('ADB screen recording ended'); },
+          error => { if (!fallback(`ADB screen recording failed: ${error.message}`)) fail(error.message); }
+        );
+        return;
       }
+
+      const pushFrame = async () => {
+        if (!isActive()) return;
+        try {
+          const frame = configured
+            ? await this.adb.captureScreenshotPng()
+            : await this._getSnapshotBuffer();
+          if (!isActive()) return;
+          if (!frame.length) throw new Error('No screen image available');
+          ff.stdin.write(frame, error => {
+            if (error) return fail(error.message);
+            if (isActive()) record.snapshotInterval = setTimeout(pushFrame, 500);
+          });
+        } catch (error) {
+          fail(`Screen snapshot failed: ${error.message}`);
+        }
+      };
+      void pushFrame();
     };
-    await pushFrame();
-    record.snapshotInterval = setInterval(() => { void pushFrame(); }, 500);
-    if (typeof record.snapshotInterval.unref === 'function') record.snapshotInterval.unref();
+
+    startEncoder(!configured);
   }
 
   _stopSession(sessionId) {
     const rec = this.ongoingSessions.get(sessionId);
     if (!rec) return;
     this.ongoingSessions.delete(sessionId);
-    if (rec.snapshotInterval) clearInterval(rec.snapshotInterval);
+    clearTimeout(rec.startupTimer);
+    clearTimeout(rec.snapshotInterval);
     if (rec.adbStream) {
       try { rec.adbStream.stop(); } catch {}
     }
