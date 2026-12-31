@@ -431,15 +431,17 @@ class PelotonAdbController {
       const deadline = AbortSignal.timeout(streamTimeoutMs);
       const streamSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
       const child = spawn(adb, args, {
-        windowsHide: true, signal: streamSignal, stdio: ['ignore', 'pipe', 'ignore']
+        windowsHide: true, signal: streamSignal, stdio: ['ignore', 'pipe', 'pipe']
       });
+      let diagnostic = '';
+      child.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-1000); });
       child.stdout.on('data', chunk => {
         if (!onData(chunk)) child.kill();
       });
       child.once('error', reject);
       child.once('close', code => {
         if (code === 0) resolve(Buffer.alloc(0));
-        else reject(new Error(`ADB screen capture ended (exit ${code}).`));
+        else reject(new Error(`ADB screen capture ended (exit ${code}): ${diagnostic.trim()}`));
       });
     });
   }
@@ -597,7 +599,7 @@ class PelotonAdbController {
     let closed = false;
     const abort = new AbortController();
     const promise = this._openAdbStream(
-      'exec:screenrecord --bit-rate=2500000 --size=1280x720 --output-format=h264 -',
+      'exec:screenrecord --time-limit 170 --bit-rate 2500000 --size 1280x720 --output-format=h264 -',
       {
         authTimeoutMs: 7000,
         streamTimeoutMs: maxDurationMs,
@@ -608,7 +610,7 @@ class PelotonAdbController {
           return true;
         }
       }
-    ).catch(() => {});
+    );
 
     return {
       promise,
@@ -847,6 +849,7 @@ class PelotonScreenStreamingDelegate {
   handleStreamRequest(request, callback) {
     const sessionId = request.sessionID;
     if (request.type === this.hap.StreamRequestTypes.STOP) {
+      this.pendingSessions.delete(sessionId);
       this._stopSession(sessionId);
       callback();
       return;
@@ -860,7 +863,10 @@ class PelotonScreenStreamingDelegate {
       this.pendingSessions.delete(sessionId);
       if (!pending) return callback(new Error('Unknown stream session'));
       callback();
-      this._startLiveStream(sessionId, pending, request.video).catch(() => this._stopSession(sessionId));
+      this._startLiveStream(sessionId, pending, request.video).catch(error => {
+        this.log.warn(`[Peloton] Live stream setup failed: ${error.message}`);
+        this._stopSession(sessionId);
+      });
     }
   }
 
@@ -872,7 +878,8 @@ class PelotonScreenStreamingDelegate {
     const pt = Number(videoReq?.pt) || 99;
     const mtu = Number(videoReq?.mtu) || 1316;
     const srtpParams = pending.videoSRTP.toString('base64');
-    const targetUrl = `srtp://${pending.address}:${pending.videoPort}?rtcpport=${pending.videoPort}&pkt_size=${mtu}`;
+    const targetAddress = net.isIPv6(pending.address) ? `[${pending.address}]` : pending.address;
+    const targetUrl = `srtp://${targetAddress}:${pending.videoPort}?rtcpport=${pending.videoPort}&localrtpport=${pending.videoReturnPort}&pkt_size=${mtu}`;
 
     const outArgs = [
       '-an', '-sn', '-dn',
@@ -889,26 +896,38 @@ class PelotonScreenStreamingDelegate {
     const record = { adbStream: null, ffmpeg: null, snapshotInterval: null };
     this.ongoingSessions.set(sessionId, record);
 
-    if (this.adb.isConfigured()) {
-      const ff = spawn(this.ffmpegBin, [
-        '-hide_banner', '-loglevel', 'error',
-        '-f', 'h264', '-i', 'pipe:0',
-        ...outArgs
-      ], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-      record.ffmpeg = ff;
-      ff.stdin.on('error', () => {});
+    const configured = this.adb.isConfigured();
+    const inputArgs = configured
+      ? ['-probesize', '32768', '-analyzeduration', '200000', '-f', 'h264', '-i', 'pipe:0']
+      : ['-f', 'image2pipe', '-framerate', '2', '-i', 'pipe:0'];
+    const ff = spawn(this.ffmpegBin, [
+      '-hide_banner', '-loglevel', 'error', ...inputArgs, ...outArgs
+    ], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+    record.ffmpeg = ff;
+
+    let diagnostic = '';
+    ff.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-2000); });
+    ff.stdin.on('error', () => {});
+    const fail = message => {
+      if (this.ongoingSessions.get(sessionId) !== record) return;
+      this.log.warn(`[Peloton] Live stream: ${message}`);
+      this._stopSession(sessionId);
+    };
+    ff.once('error', error => fail(`FFmpeg could not start: ${error.message}`));
+    ff.once('close', code => {
+      const detail = diagnostic.replaceAll(srtpParams, '[redacted]').trim();
+      fail(`FFmpeg ended (exit ${code})${detail ? ': ' + detail : ''}`);
+    });
+
+    if (configured) {
       record.adbStream = this.adb.streamLiveH264ToWritable(ff.stdin, 175_000);
+      record.adbStream.promise.then(
+        () => fail('ADB screen capture ended'),
+        error => fail(`ADB screen capture failed: ${error.message}`)
+      );
       return;
     }
 
-    // Fallback live slate stream when ADB IP is not set yet
-    const ff = spawn(this.ffmpegBin, [
-      '-hide_banner', '-loglevel', 'error',
-      '-f', 'image2pipe', '-framerate', '2', '-i', 'pipe:0',
-      ...outArgs
-    ], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-    record.ffmpeg = ff;
-    ff.stdin.on('error', () => {});
     const pushFrame = async () => {
       if (!this.ongoingSessions.has(sessionId) || !ff.stdin.writable) return;
       const frame = await this._getSnapshotBuffer();
