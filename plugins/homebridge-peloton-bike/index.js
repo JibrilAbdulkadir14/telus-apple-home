@@ -265,6 +265,36 @@ class PelotonBikePlatform {
     this._finalizeAccessory(accessory, isNew);
   }
 
+  _syncVolumeAccessories(activeUuids) {
+    const { Service, Characteristic, Categories } = this.api.hap;
+    const controls = [
+      { key: 'VOLUME_UP', name: 'Peloton Volume Up' },
+      { key: 'VOLUME_DOWN', name: 'Peloton Volume Down' }
+    ];
+
+    for (const { key, name } of controls) {
+      const uuid = this.api.hap.uuid.generate(`${PLUGIN_NAME}:volume:${key}`);
+      activeUuids.add(uuid);
+      const { accessory, isNew } = this._upsertAccessory(uuid, name, Categories.SWITCH);
+      const sw = accessory.getService(Service.Switch) || accessory.addService(Service.Switch, name);
+      const bindKey = `volume:${uuid}`;
+      if (!this.boundHandlers.has(bindKey)) {
+        this.boundHandlers.add(bindKey);
+        sw.getCharacteristic(Characteristic.On)
+          .onGet(() => false)
+          .onSet(async on => {
+            if (!on) return;
+            try {
+              await this.adb.sendKey(key);
+            } finally {
+              setTimeout(() => sw.updateCharacteristic(Characteristic.On, false), 250).unref();
+            }
+          });
+      }
+      this._finalizeAccessory(accessory, isNew);
+    }
+  }
+
   _syncScreenTvAccessory(activeUuids) {
     if (!this.enableScreenTv) return;
     const { Service, Characteristic, Categories } = this.api.hap;
@@ -379,6 +409,7 @@ class PelotonBikePlatform {
 
     this._syncRideSensorAccessory(activeUuids);
     this._syncScreenTvAccessory(activeUuids);
+    this._syncVolumeAccessories(activeUuids);
     this._syncScreenCameraAccessory(activeUuids);
 
     // Prune disabled or stale cached accessories
