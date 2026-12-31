@@ -63,7 +63,6 @@ class PelotonBikePlatform {
     this.cooldownMinutes = Math.max(0, Math.min(30, Number(config.cooldownMinutes ?? 2)));
     this.cyclingOnly = Boolean(config.cyclingOnly);
     this.enableWorkoutCompleteAlert = config.enableWorkoutCompleteAlert !== false;
-    this.enableAppButtons = config.enableAppButtons !== false;
     this.enableScreenTv = config.enableScreenTv !== false;
     this.enableScreenCamera = config.enableScreenCamera !== false;
 
@@ -145,7 +144,7 @@ class PelotonBikePlatform {
         this.log.debug?.(`[Peloton] Touchscreen startup check: ${err.message || err}`);
       }
     } else {
-      this.log.info(`[Peloton] Entertainment & Live Screen ready — enter your Peloton tablet Wi-Fi IP at http://localhost:${this.pairingPort}/pair to enable Netflix, Disney+, YouTube & Live Screen.`);
+      this.log.info(`[Peloton] Entertainment & Live Screen ready — enter your Peloton tablet Wi-Fi IP at http://localhost:${this.pairingPort}/pair to enable power, volume & Live Screen.`);
     }
 
     this._syncToHomeKit();
@@ -266,65 +265,6 @@ class PelotonBikePlatform {
     this._finalizeAccessory(accessory, isNew);
   }
 
-  _syncAppButtonAccessories(activeUuids) {
-    if (!this.enableAppButtons) return;
-    const { Service, Characteristic, Categories } = this.api.hap;
-
-    for (const app of PELOTON_APPS) {
-      const uuid = this.api.hap.uuid.generate(`${PLUGIN_NAME}:app:${app.id}`);
-      activeUuids.add(uuid);
-
-      const { accessory, isNew } = this._upsertAccessory(uuid, app.tileName, Categories.SWITCH);
-      const info = accessory.getService(Service.AccessoryInformation) || accessory.addService(Service.AccessoryInformation);
-      info
-        .setCharacteristic(Characteristic.Manufacturer, 'Peloton Interactive')
-        .setCharacteristic(Characteristic.Model, `Peloton Entertainment (${app.name})`)
-        .setCharacteristic(Characteristic.SerialNumber, `PLTN-APP-${app.id.toUpperCase()}`);
-
-      let sw = accessory.getService(Service.Switch);
-      if (!sw) {
-        sw = accessory.addService(Service.Switch, app.tileName);
-      }
-      sw.setPrimaryService(true);
-
-      const isAppActive = Boolean(this.adb.online && this.adb.screenAwake && this.adb.activeAppId === app.id);
-      sw.updateCharacteristic(Characteristic.On, isAppActive);
-
-      const bindKey = `app:${uuid}`;
-      if (!this.boundHandlers.has(bindKey)) {
-        this.boundHandlers.add(bindKey);
-        sw.getCharacteristic(Characteristic.On)
-          .onGet(() => Boolean(this.adb.online && this.adb.screenAwake && this.adb.activeAppId === app.id))
-          .onSet(async val => {
-            const target = Boolean(val);
-            if (target) {
-              try {
-                await this.adb.launchApp(app.id);
-                this.log.info(`[Peloton] Launched ${app.name} on Peloton touchscreen.`);
-                this._syncToHomeKit();
-              } catch (err) {
-                this.log.warn(`[Peloton] Could not launch ${app.name}: ${err.message || err}`);
-                const t = setTimeout(() => {
-                  sw.updateCharacteristic(Characteristic.On, false);
-                }, 350);
-                if (typeof t.unref === 'function') t.unref();
-              }
-            } else {
-              try {
-                await this.adb.setScreenPower(false);
-                this.log.info(`[Peloton] Put Peloton touchscreen to sleep.`);
-                this._syncToHomeKit();
-              } catch (err) {
-                this.log.warn(`[Peloton] Could not sleep Peloton touchscreen: ${err.message || err}`);
-              }
-            }
-          });
-      }
-
-      this._finalizeAccessory(accessory, isNew);
-    }
-  }
-
   _syncScreenTvAccessory(activeUuids) {
     if (!this.enableScreenTv) return;
     const { Service, Characteristic, Categories } = this.api.hap;
@@ -350,26 +290,16 @@ class PelotonBikePlatform {
       Characteristic.SleepDiscoveryMode.ALWAYS_DISCOVERABLE
     );
 
-    const activeApp = PELOTON_APPS.find(a => a.id === this.adb.activeAppId) || PELOTON_APPS[0];
     const isAwake = Boolean(this.adb.online && this.adb.screenAwake);
     tvSvc.updateCharacteristic(
       Characteristic.Active,
       isAwake ? Characteristic.Active.ACTIVE : Characteristic.Active.INACTIVE
     );
-    tvSvc.updateCharacteristic(Characteristic.ActiveIdentifier, activeApp.inputId);
-
     for (const app of PELOTON_APPS) {
-      const sub = `input-${app.id}`;
-      let inSvc = accessory.getServiceById(Service.InputSource, sub);
-      if (!inSvc) {
-        inSvc = accessory.addService(Service.InputSource, app.name, sub);
-        inSvc
-          .setCharacteristic(Characteristic.Identifier, app.inputId)
-          .setCharacteristic(Characteristic.ConfiguredName, app.name)
-          .setCharacteristic(Characteristic.IsConfigured, Characteristic.IsConfigured.CONFIGURED)
-          .setCharacteristic(Characteristic.InputSourceType, Characteristic.InputSourceType.APPLICATION)
-          .setCharacteristic(Characteristic.CurrentVisibilityState, Characteristic.CurrentVisibilityState.SHOWN);
-        tvSvc.addLinkedService(inSvc);
+      const input = accessory.getServiceById(Service.InputSource, `input-${app.id}`);
+      if (input) {
+        tvSvc.removeLinkedService(input);
+        accessory.removeService(input);
       }
     }
 
@@ -400,43 +330,6 @@ class PelotonBikePlatform {
           }
         });
 
-      tvSvc.getCharacteristic(Characteristic.ActiveIdentifier)
-        .onGet(() => (PELOTON_APPS.find(a => a.id === this.adb.activeAppId) || PELOTON_APPS[0]).inputId)
-        .onSet(async id => {
-          const app = PELOTON_APPS.find(a => a.inputId === Number(id));
-          if (!app) return;
-          try {
-            await this.adb.launchApp(app.id);
-            this.log.info(`[Peloton] Switched Peloton Screen input to ${app.name}.`);
-            this._syncToHomeKit();
-          } catch (err) {
-            this.log.warn(`[Peloton] Could not switch input to ${app.name}: ${err.message || err}`);
-          }
-        });
-
-      tvSvc.getCharacteristic(Characteristic.RemoteKey)
-        .onSet(async key => {
-          const RK = Characteristic.RemoteKey;
-          const map = {
-            [RK.ARROW_UP]: 'UP',
-            [RK.ARROW_DOWN]: 'DOWN',
-            [RK.ARROW_LEFT]: 'LEFT',
-            [RK.ARROW_RIGHT]: 'RIGHT',
-            [RK.SELECT]: 'SELECT',
-            [RK.BACK]: 'BACK',
-            [RK.EXIT]: 'HOME',
-            [RK.PLAY_PAUSE]: 'PLAY_PAUSE',
-            [RK.INFORMATION]: 'HOME'
-          };
-          const mapped = map[key];
-          if (!mapped) return;
-          try {
-            await this.adb.sendKey(mapped);
-          } catch (err) {
-            this.log.debug?.(`[Peloton] Remote key warning: ${err.message || err}`);
-          }
-        });
-
       spkSvc.getCharacteristic(Characteristic.VolumeSelector)
         .onSet(async dir => {
           const isUp = dir === Characteristic.VolumeSelector.INCREMENT || dir === 0;
@@ -447,13 +340,7 @@ class PelotonBikePlatform {
           }
         });
 
-      spkSvc.getCharacteristic(Characteristic.Mute)
-        .onGet(() => false)
-        .onSet(async () => {
-          try {
-            await this.adb.sendKey('MUTE');
-          } catch {}
-        });
+
     }
 
     this._finalizeAccessory(accessory, isNew);
@@ -491,7 +378,6 @@ class PelotonBikePlatform {
     const activeUuids = new Set();
 
     this._syncRideSensorAccessory(activeUuids);
-    this._syncAppButtonAccessories(activeUuids);
     this._syncScreenTvAccessory(activeUuids);
     this._syncScreenCameraAccessory(activeUuids);
 
@@ -725,8 +611,6 @@ const PAIRING_HTML = `<!doctype html>
     .row{display:grid;grid-template-columns:2fr 1fr;gap:12px}
     button.primary{background:linear-gradient(135deg,#dc2626,#ef4444);color:#fff;border:none;border-radius:11px;padding:11px 18px;font-weight:700;font-size:14px;cursor:pointer;margin-top:12px}
     button.secondary{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:10px;padding:10px 14px;font-weight:700;font-size:13.5px;cursor:pointer}
-    button.appbtn{background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:12px;padding:12px 14px;font-weight:700;font-size:14px;cursor:pointer;transition:border-color .15s}
-    button.appbtn.active{border-color:#ef4444;background:#2a1219}
     button.ghost{background:transparent;color:#f87171;border:1px solid rgba(248,113,113,.35);border-radius:10px;padding:9px 14px;cursor:pointer;font-weight:600;margin-left:8px}
     .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin-top:12px}
     .tile{background:#0f172a;border:1px solid #26304a;border-radius:12px;padding:12px}
@@ -742,11 +626,11 @@ const PAIRING_HTML = `<!doctype html>
     <div class="hero">
       <span class="badge">PELOTON CHILD BRIDGE · ENTERTAINMENT + LIVE SCREEN · 127.0.0.1 ONLY</span>
       <h1>Peloton Smart Bike → Apple Home</h1>
-      <p style="margin:0;opacity:.92;font-size:14.5px">Exposes 1-tap <b>Netflix</b>, <b>Disney+</b>, <b>YouTube</b> &amp; <b>Peloton Home</b> command tiles, an iPhone Control Center Remote, a <b>Live Peloton Screen</b> camera feed, and automatic Dyson fan ride detection in Apple Home.</p>
+      <p style="margin:0;opacity:.92;font-size:14.5px">Provides screen power and volume controls, a <b>Live Peloton Screen</b> camera feed, and automatic Dyson fan ride detection in Apple Home.</p>
     </div>
 
     <div class="card">
-      <h2>Peloton Touchscreen — Netflix, Disney+, YouTube &amp; Live Screen (Wireless ADB)</h2>
+      <h2>Peloton Touchscreen — Power, Volume &amp; Live Screen (Wireless ADB)</h2>
       <ol class="steps">
         <li>On your Peloton screen, tap <b>⋯ (bottom-right) → Device Settings → About Tablet</b> and tap <b>Build Number 7 times</b> until <i>Developer Mode</i> is enabled.</li>
         <li>Go back to <b>Device Settings → System / Developer Options</b> and turn on <b>USB Debugging</b> (and <b>Wireless Debugging</b> if shown; on older Peloton tablets without a Wireless toggle, plug a USB-C cable into the back of the screen once and click <b>Enable Wi-Fi Port 5555 via USB</b> below).</li>
@@ -772,19 +656,12 @@ const PAIRING_HTML = `<!doctype html>
         <button class="secondary" id="btn-preview">Preview Live Screen</button>
       </div>
 
-      <label style="margin-top:16px">Test App Command Tiles &amp; Screen Power</label>
+      <label style="margin-top:16px">Screen power &amp; volume</label>
       <div class="grid" style="margin-top:6px">
-        <button class="appbtn" data-app="netflix">Launch Netflix</button>
-        <button class="appbtn" data-app="disney">Launch Disney+</button>
-        <button class="appbtn" data-app="youtube">Launch YouTube</button>
-        <button class="appbtn" data-app="peloton">Peloton Home</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
         <button class="secondary" data-key="WAKE">Wake Screen</button>
         <button class="secondary" data-key="SLEEP">Sleep Screen</button>
-        <button class="secondary" data-key="HOME">Android Home</button>
-        <button class="secondary" data-key="BACK">Back</button>
-        <button class="secondary" data-key="PLAY_PAUSE">Play / Pause</button>
         <button class="secondary" data-key="VOLUME_DOWN">Vol −</button>
         <button class="secondary" data-key="VOLUME_UP">Vol +</button>
       </div>
@@ -844,12 +721,9 @@ const PAIRING_HTML = `<!doctype html>
         ['Screen Connection', connLabel],
         ['Tablet Endpoint', sc.configured ? (sc.host + ':' + sc.port) : 'Set IP below'],
         ['Active App', (sc.activeAppId || 'peloton').toUpperCase()],
-        ['Apple Home Tiles', 'Netflix · Disney+ · YouTube · Live Screen']
+        ['Apple Home Controls', 'Screen Power · Volume · Live Screen']
       ].map(([k, v]) => '<div class="tile"><small style="color:#94a3b8">' + esc(k) + '</small><b>' + esc(v) + '</b></div>').join('');
 
-      document.querySelectorAll('[data-app]').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.app === sc.activeAppId);
-      });
 
       if (j.paired) {
         $('live-card').classList.remove('hidden');
@@ -913,19 +787,6 @@ const PAIRING_HTML = `<!doctype html>
       smsg.textContent = 'Live screen snapshot captured!';
     };
 
-    document.querySelectorAll('[data-app]').forEach(btn => {
-      btn.onclick = async () => {
-        smsg.textContent = 'Launching ' + btn.textContent + ' on Peloton...';
-        const r = await fetch('/api/screen/launch', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ appId: btn.dataset.app })
-        });
-        const j = await r.json();
-        smsg.textContent = j.ok ? ('Launched ' + j.launched + '!') : ('Error: ' + j.error);
-        await load();
-      };
-    });
 
     document.querySelectorAll('[data-key]').forEach(btn => {
       btn.onclick = async () => {
